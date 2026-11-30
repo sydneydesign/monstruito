@@ -101,7 +101,9 @@ test('muestra los proyectos y guarda la selección', async () => {
     }
   })
   const view = await mount(panel, { host })
-  assert.equal(view.find({ role: 'status' })?.text, '1 selected')
+  assert.ok(view.find({ text: 'Your projects · 1' }))
+  assert.ok(view.find({ text: 'api' }), 'la tarjeta del proyecto elegido')
+  await view.press({ text: 'Choose projects' })
   assert.ok(view.find({ text: 'Selected · 1' }))
   assert.ok(view.find({ text: 'Not selected · 1' }))
   assert.equal(view.findAll({ type: 'Separator' }).length, 2, 'otra raya separa marcados y sin marcar')
@@ -111,7 +113,7 @@ test('muestra los proyectos y guarda la selección', async () => {
   await view.toggle({ label: 'web' })
   assert.deepEqual(selections, [{ projectId: 'web', selected: true }])
   assert.equal(view.valueOf({ label: 'web' }), true)
-  assert.equal(view.find({ role: 'status' })?.text, '2 selected')
+  assert.ok(view.find({ text: 'Your projects · 2' }))
   assert.ok(view.find({ text: 'Selected · 2' }))
   assert.ok(view.find({ text: 'All projects are selected.' }))
 
@@ -315,19 +317,15 @@ test('eliminar un perfil pide confirmación', async () => {
 test('el engranaje junto al buscador cambia la lista por los ajustes', async () => {
   const host = mockHost({ requests: { 'state.get': () => panelState() } })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ label: 'api' }))
+  assert.ok(view.find({ text: 'api' }))
 
   await view.press({ label: 'Settings' })
   assert.ok(view.find({ text: 'Settings', type: 'Heading' }))
-  assert.equal(view.find({ label: 'api' }), null, 'la lista se esconde')
+  assert.equal(view.find({ text: 'api' }), null, 'las tarjetas se esconden')
   assert.equal(view.valueOf({ label: 'Settings groups' }), 'Startup')
 
   await view.press({ label: 'Close settings' })
-  assert.ok(view.find({ label: 'api' }))
-
-  await view.press({ label: 'Settings' })
-  await view.type({ label: 'Search projects' }, 'ap')
-  assert.ok(view.find({ label: 'api' }), 'buscar vuelve a la lista')
+  assert.ok(view.find({ text: 'api' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -417,6 +415,7 @@ test('un proyecto puede usar otro modelo que el del perfil', async () => {
     }
   })
   const view = await mount(panel, { host })
+  await view.press({ text: 'Choose projects' })
   await view.press({ label: 'Settings for web' })
   await view.select({ label: 'Project settings groups' }, 'Agent')
   const inherit = (view.find({ label: 'Model' })?.props.options as { label: string }[])[0]
@@ -461,6 +460,7 @@ test('cada proyecto puede tener sus propios ajustes y sus comandos', async () =>
     }
   })
   const view = await mount(panel, { host })
+  await view.press({ text: 'Choose projects' })
   await view.press({ label: 'Settings for web' })
   assert.ok(view.find({ type: 'Card', label: 'Settings for web' }))
 
@@ -559,10 +559,10 @@ test('ejecuta, revisa, detiene y enseña el avance', async () => {
   })
   const view = await mount(panel, { host })
   assert.equal(view.find({ text: 'Stop' }), null, 'sin nada en marcha no hay Stop')
-  await view.press({ text: 'Check commits' })
-  assert.equal(view.find({ text: 'Run now' })?.disabled, true, 'no deja ejecutar mientras revisa')
+  await view.press({ label: 'Check for new commits' })
+  assert.equal(view.find({ text: 'Start my day' })?.disabled, true, 'no deja ejecutar mientras revisa')
   await view.post('state.changed', panelState())
-  await view.press({ text: 'Run now' })
+  await view.press({ text: 'Start my day' })
 
   await view.post('progress.changed', {
     progress: {
@@ -603,14 +603,15 @@ test('enseña la última ejecución, el historial y los commits sin aplicar', as
         return panelState({
           history: [last, older],
           lastRun: last,
-          pending: { checkedAt: Date.now(), failed: 0, projects: [{ projectId: 'web', name: 'web', upstream: 'origin/main', count: 4 }] }
+          pending: { checkedAt: Date.now(), failed: 0, projects: [{ projectId: 'api', name: 'api', upstream: 'origin/main', count: 4 }] }
         })
       }
     }
   })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: 'web: 4 in origin/main' }))
-  assert.ok(view.find({ text: /Run now applies them\./ }))
+  assert.ok(view.find({ text: 'Needs you' }), 'falló npm install y no hubo brief')
+  assert.ok(view.find({ text: '4 new commits in origin/main. Start my day applies them.' }))
+  await view.toggle({ type: 'Collapsible', label: 'Steps' })
   assert.ok(view.find({ text: '3 new commits' }))
   assert.ok(view.find({ text: 'Claude opened' }))
   assert.ok(view.find({ text: 'npm install failed' }))
@@ -620,7 +621,7 @@ test('enseña la última ejecución, el historial y los commits sin aplicar', as
   assert.ok(view.find({ text: /Skipped: migrar \(no cambiaron esos archivos\)/ }))
   assert.ok(view.find({ text: /Worktrees: feature\/x 2 behind/ }))
 
-  await view.toggle({ type: 'Collapsible', label: 'Previous runs (1)' })
+  await view.toggle({ type: 'Collapsible', label: 'History (2)' })
   const entry = view.findAll({ type: 'Collapsible' }).find((element) => element.label?.startsWith('Manual'))
   assert.ok(entry, 'la ejecución anterior aparece')
   assert.equal(entry?.props.description, 'Principal · 1 project · 1 with problems · stopped')
@@ -647,6 +648,7 @@ test('la última ejecución se pliega y dice si sus commits sin aplicar ya se ap
     requests: { 'state.get': () => panelState({ history: [fetched], lastRun: fetched, behindNow: { web: 0 } }) }
   })
   const view = await mount(panel, { host })
+  await view.toggle({ type: 'Collapsible', label: 'History (1)' })
   assert.ok(view.find({ text: 'Up to date now' }))
   assert.equal(view.find({ text: '7 commits not applied' }), null, 'ya no pide lo que se aplicó a mano')
   assert.ok(view.find({ text: /The 7 commits this run left unapplied are in your branch now\./ }))
@@ -666,12 +668,17 @@ test('los commits sin aplicar de proyectos de solo descarga piden git pull', asy
     { projectId: 'api', name: 'api', upstream: 'origin/main', count: 2, fetchOnly: true }
   ]
   const host = mockHost({
-    requests: { 'state.get': () => panelState({ pending: { checkedAt: Date.now(), failed: 0, projects } }) }
+    requests: {
+      'state.get': () =>
+        panelState({
+          projects: [row('D:/Proyectos/api', { selected: true }), row('D:/Proyectos/web', { selected: true })],
+          pending: { checkedAt: Date.now(), failed: 0, projects }
+        })
+    }
   })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: 'web: 4 in origin/main' }))
-  assert.ok(view.find({ text: 'api: 2 in origin/main · fetch only' }))
-  assert.ok(view.find({ text: /Run now applies the rest; the fetch-only ones, with git pull\./ }))
+  assert.ok(view.find({ text: '4 new commits in origin/main. Start my day applies them.' }))
+  assert.ok(view.find({ text: '2 new commits in origin/main. This project only fetches: git pull applies them.' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -699,8 +706,10 @@ test('sin ningún proyecto marcado no deja ejecutar ni revisar', async () => {
     requests: { 'state.get': () => panelState({ projects: [row('D:/Proyectos/api')] }) }
   })
   const view = await mount(panel, { host })
-  assert.equal(view.find({ text: 'Run now' })?.disabled, true)
-  assert.equal(view.find({ text: 'Check commits' })?.disabled, true)
+  assert.equal(view.find({ text: 'Start my day' })?.disabled, true)
+  assert.equal(view.find({ text: 'End my day' })?.disabled, true)
+  assert.equal(view.find({ label: 'Check for new commits' })?.disabled, true)
+  assert.ok(view.find({ label: 'api' }), 'sin elegidos, la lista para elegir ya está abierta')
   await view.unmount()
 })
 
@@ -718,7 +727,7 @@ test('la primera vez pregunta si arrancar al abrir Orca', async () => {
     }
   })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: /every time Orca opens, or only when you press Run now/ }))
+  assert.ok(view.find({ text: /every time Orca opens, or only when you press Start my day/ }))
   await view.press({ text: 'Only by hand' })
   assert.deepEqual(answers, [false])
   assert.equal(view.find({ text: 'Only by hand' }), null, 'contestada, desaparece')
@@ -743,6 +752,7 @@ test('con brief, la última ejecución dice si cada proyecto está listo y qué 
     requests: {
       'state.get': () =>
         panelState({
+          projects: [row('D:/Proyectos/api', { selected: true }), row('D:/Proyectos/web', { selected: true })],
           history: [run],
           lastRun: run,
           ready: { web: { at: Date.now(), next: 'the mobile header', text: '# Updated\n- React 19.1\n\nNext: the mobile header' } },
@@ -752,16 +762,15 @@ test('con brief, la última ejecución dice si cada proyecto está listo y qué 
   })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Ready' }))
-  assert.ok(view.find({ text: 'Getting ready…' }), 'api aún no ha terminado')
-  assert.ok(view.find({ text: /Next: the mobile header/ }))
-  assert.ok(view.find({ text: /The agent proposed 2 commands: review them in the project's gear\./ }))
-  assert.ok(view.find({ text: 'Claude got the brief' }))
-  assert.ok(view.find({ type: 'Collapsible', label: 'What the agent did' }))
+  assert.ok(view.find({ text: 'Claude is getting it ready' }), 'api aún no ha terminado')
+  assert.ok(view.find({ text: 'Next: the mobile header' }))
+  assert.ok(view.find({ text: 'Claude proposed 2 commands: review them in the gear.' }))
+  assert.ok(view.find({ type: 'Collapsible', label: 'What Claude did' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 
-test('«Wrap up» empieza el cierre y su resultado sale después de la última ejecución', async () => {
+test('«End my day» empieza el cierre y su resultado sale después de la última ejecución', async () => {
   const wrap: WrapRecord = {
     startedAt: 3,
     finishedAt: 4,
@@ -774,7 +783,13 @@ test('«Wrap up» empieza el cierre y su resultado sale después de la última e
   let started = 0
   const host = mockHost({
     requests: {
-      'state.get': () => panelState({ lastRun: runRecord(), history: [runRecord()], lastWrap: wrap }),
+      'state.get': () =>
+        panelState({
+          projects: [row('D:/Proyectos/api', { selected: true }), row('D:/Proyectos/web', { selected: true })],
+          lastRun: runRecord(),
+          history: [runRecord()],
+          lastWrap: wrap
+        }),
       'wrap.start': () => {
         started++
         return panelState({ wrapping: true })
@@ -782,6 +797,12 @@ test('«Wrap up» empieza el cierre y su resultado sale después de la última e
     }
   })
   const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Day closed' }))
+  assert.ok(view.find({ text: 'Next: pricing' }))
+  assert.ok(view.find({ text: 'Left: 2 uncommitted files, 1 unpushed commit.' }))
+  assert.ok(view.find({ text: 'Claude still working' }))
+
+  await view.toggle({ type: 'Collapsible', label: 'History (2)' })
   const box = view.find({ type: 'Collapsible', label: 'Last wrap-up' })
   assert.equal(box?.props.description, 'Principal · 2 projects · 1 with uncommitted work · 1 with unpushed commits')
   assert.ok(view.find({ text: 'Note saved' }))
@@ -789,11 +810,10 @@ test('«Wrap up» empieza el cierre y su resultado sale después de la última e
   assert.ok(view.find({ text: '1 unpushed commit' }))
   assert.ok(view.find({ text: 'Agent busy: no note' }))
   assert.ok(view.find({ text: 'All committed and pushed' }))
-  assert.ok(view.find({ text: /Next: pricing/ }))
 
-  await view.press({ text: 'Wrap up' })
+  await view.press({ text: 'End my day' })
   assert.equal(started, 1)
-  assert.equal(view.find({ text: 'Run now' })?.disabled, true, 'mientras cierra no se puede ejecutar')
+  assert.equal(view.find({ text: 'Start my day' })?.disabled, true, 'mientras cierra no se puede ejecutar')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

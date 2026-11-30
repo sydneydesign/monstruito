@@ -153,7 +153,7 @@ function setupWorker(
   const orca = mockHost({
     storage: host.storage ?? { selection: ['p1'] },
     // Las pruebas son de antes de la pregunta del primer uso: arrancan al abrir Orca.
-    settings: { startupDelaySeconds: 0, ...(host.noStartupSetting ? {} : { runOnStartup: true }), ...host.settings },
+    settings: { startupDelaySeconds: 0, mode: 'wait', ...(host.noStartupSetting ? {} : { runOnStartup: true }), ...host.settings },
     results: {
       'project.list': { projects: [PROJECT], truncated: false },
       'workspace.list': { workspaces: host.workspaces ?? [WORKSPACE], truncated: false },

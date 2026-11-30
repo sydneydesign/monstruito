@@ -36,17 +36,17 @@ import {
 import { describeWhen, emptyCommand, newCommandId } from './commands'
 import {
   describeAgent,
+  dayStatus,
   describeAhead,
+  describeDay,
   describeGitNow,
   describeHistoryEntry,
   describeReady,
   describeWrapResult,
   describeWrapSummary,
-  describePlan,
   describeProgress,
   describeStep,
   describeWorktrees,
-  pendingHint,
   timeOf,
   visibleCommands
 } from './describe'
@@ -58,7 +58,6 @@ import {
   type GlobalSettings,
   type ImportReport,
   type PanelState,
-  type PendingCheck,
   type Profile,
   type ProfilePatch,
   type ProjectOverride,
@@ -110,6 +109,8 @@ const projectTab = atom('projectTab', PROJECT_GROUPS[0].title, { persist: 'plugi
 /** Si la última ejecución se ve desplegada. Se recuerda entre usos. */
 const lastRunOpen = atom('lastRunOpen', true, { persist: 'plugin' })
 const lastWrapOpen = atom('lastWrapOpen', true, { persist: 'plugin' })
+/** Si se ve la lista para elegir proyectos; null hasta que la persona la abre o cierra. */
+const pickerOpen = atom<boolean | null>('pickerOpen', null, { persist: 'plugin' })
 /** Textos de ajustes mientras se escriben, antes de guardarlos, por `ámbito:clave`. */
 const textDrafts = atom<Record<string, string>>({})
 const profileName = atom<string | null>(null)
@@ -1103,7 +1104,11 @@ function ProjectItem({
             label={project.name}
             description={where ? `${where} · ${used}` : used}
             checked={project.selected}
-            onChange={(checked) => void toggle(project.id, checked)}
+            onChange={(checked) => {
+              // Elegir proyectos deja la lista abierta hasta pulsar Done.
+              if (read(pickerOpen) === null) set(pickerOpen, true)
+              void toggle(project.id, checked)
+            }}
           />
         </Box>
         {project.customized ? <Badge tone="accent">custom</Badge> : null}
@@ -1235,7 +1240,7 @@ function ProjectTreeView({ current }: { current: PanelState }) {
 /** Lo que solo se ve en la última ejecución: cómo está ahora (ver PanelState). */
 type LiveView = { behindNow?: number; ready?: ReadyNote; proposed?: number }
 
-function ResultRow({ result, live = {} }: { result: ProjectResult; live?: LiveView }) {
+function ResultRow({ result, live = {}, hideName = false }: { result: ProjectResult; live?: LiveView; hideName?: boolean }) {
   const ahead = describeAhead(result.git)
   // En el historial no se sabe cómo acabó el brief: solo en la última ejecución.
   const ready = live.behindNow !== undefined || live.ready || live.proposed !== undefined ? describeReady(result, live.ready) : null
@@ -1260,7 +1265,7 @@ function ResultRow({ result, live = {} }: { result: ProjectResult; live?: LiveVi
   ].filter(Boolean)
   return (
     <Stack gap="xs">
-      <Text weight="medium">{result.name}</Text>
+      {hideName ? null : <Text weight="medium">{result.name}</Text>}
       <Row gap="xs" wrap>
         {badges.map((badge, index) => (
           <Badge key={index} tone={badge.tone}>
@@ -1273,7 +1278,7 @@ function ResultRow({ result, live = {} }: { result: ProjectResult; live?: LiveVi
           {details.join(' · ')}
         </Text>
       ) : null}
-      {live.ready?.text ? (
+      {!hideName && live.ready?.text ? (
         <Collapsible title="What the agent did" description={`Written ${timeOf(live.ready.at, Date.now())}`}>
           <Markdown content={live.ready.text} />
         </Collapsible>
@@ -1402,7 +1407,7 @@ function StartupQuestion() {
     <Callout tone="accent" title="Start when Orca opens?">
       <Stack gap="sm">
         <Text size="sm">
-          Monstruito can get your selected projects ready every time Orca opens, or only when you press Run now. You can
+          Monstruito can get your selected projects ready every time Orca opens, or only when you press Start my day. You can
           change it later in Settings.
         </Text>
         <Row gap="xs" wrap>
@@ -1418,17 +1423,27 @@ function StartupQuestion() {
   )
 }
 
-function HistoryView({ history }: { history: RunRecord[] }) {
-  const older = history.slice(1)
-  if (older.length === 0) return null
+/** Lo de antes, plegado: la última ejecución completa, el último cierre y las anteriores. */
+function HistoryView({ current }: { current: PanelState }) {
+  const older = current.history.slice(1)
+  const run = current.lastRun
+  if (!run && !current.lastWrap) return null
+  const count = (run ? 1 : 0) + older.length + (current.lastWrap ? 1 : 0)
   return (
-    <Collapsible title={`Previous runs (${older.length})`}>
-      <Stack gap="xs">
-        {older.map((run) => {
-          const entry = describeHistoryEntry(run)
+    <Collapsible title={`History (${count})`} description="Every step of the last runs and wrap-ups">
+      <Stack gap="sm">
+        {run ? (
+          <LastRun
+            run={run}
+            now={{ behindNow: current.behindNow ?? {}, ready: current.ready ?? {}, proposed: current.proposed ?? {} }}
+          />
+        ) : null}
+        {current.lastWrap ? <LastWrap record={current.lastWrap} /> : null}
+        {older.map((entry) => {
+          const described = describeHistoryEntry(entry)
           return (
-            <Collapsible key={`${run.startedAt}`} title={entry.title} description={entry.summary}>
-              <RunResults run={run} />
+            <Collapsible key={`${entry.startedAt}`} title={described.title} description={described.summary}>
+              <RunResults run={entry} />
             </Collapsible>
           )
         })}
@@ -1448,24 +1463,6 @@ function ProgressView({ value }: { value: RunProgress }) {
         </Text>
       ))}
     </Stack>
-  )
-}
-
-function PendingView({ pending }: { pending: PendingCheck }) {
-  if (pending.projects.length === 0) return null
-  return (
-    <Callout tone="accent" title="Commits not applied">
-      <Stack gap="xs">
-        {pending.projects.map((project) => (
-          <Text key={project.projectId} size="sm">
-            {`${project.name}: ${project.count} in ${project.upstream}${project.fetchOnly ? ' · fetch only' : ''}`}
-          </Text>
-        ))}
-        <Text muted size="xs">
-          {`Checked ${timeOf(pending.checkedAt, Date.now())}. ${pendingHint(pending.projects, 'panel')}`}
-        </Text>
-      </Stack>
-    </Callout>
   )
 }
 
@@ -1492,6 +1489,107 @@ function ProfileBar({ current }: { current: PanelState }) {
   )
 }
 
+// ——— Hoy ———
+
+/** La tarjeta de un proyecto elegido: cómo está hoy, lo siguiente y, plegado, el detalle. */
+function ProjectToday({ project, current }: { project: ProjectRow; current: PanelState }) {
+  const run = current.lastRun
+  const result = run?.results.find((item) => item.projectId === project.id)
+  const wrapRecord = current.lastWrap && current.lastWrap.finishedAt > (run?.finishedAt ?? 0) ? current.lastWrap : null
+  const wrap = wrapRecord?.projects.find((item) => item.projectId === project.id)
+  const ready = current.ready[project.id]
+  const agent = current.overrides[project.id]?.agent ?? current.settings.agent
+  const status = dayStatus({ agent, result, ready, wrap })
+  const pending = current.pending?.projects.find((item) => item.projectId === project.id)
+  const proposed = current.proposed[project.id] ?? 0
+  const isEditing = read(editing)?.projectId === project.id
+  return (
+    <Box border radius="md" padding="sm" gap="xs" background="card">
+      <Row gap="xs" align="center">
+        <Box grow>
+          <Text weight="semibold" truncate>
+            {project.name}
+          </Text>
+        </Box>
+        <Badge tone={status.tone}>{status.label}</Badge>
+        <IconButton
+          icon="settings"
+          label={`Settings for ${project.name}`}
+          variant="ghost"
+          size="sm"
+          tone={isEditing ? 'accent' : 'neutral'}
+          onPress={() => startEditing(project.id, current)}
+        />
+      </Row>
+      {status.next ? <Text size="sm">{`Next: ${status.next}`}</Text> : null}
+      {status.summary ? (
+        <Text muted size="xs">
+          {status.summary}
+        </Text>
+      ) : null}
+      {pending ? (
+        <Text tone="accent" size="xs">
+          {`${pending.count} new ${pending.count === 1 ? 'commit' : 'commits'} in ${pending.upstream}. ${
+            pending.fetchOnly ? 'This project only fetches: git pull applies them.' : 'Start my day applies them.'
+          }`}
+        </Text>
+      ) : null}
+      {proposed > 0 ? (
+        <Text tone="accent" size="xs">
+          {`${agentLabel(agent)} proposed ${proposed === 1 ? '1 command' : `${proposed} commands`}: review them in the gear.`}
+        </Text>
+      ) : null}
+      {ready?.text ? (
+        <Collapsible title={`What ${agentLabel(agent)} did`} description={timeOf(ready.at, Date.now())}>
+          <Markdown content={ready.text} />
+        </Collapsible>
+      ) : null}
+      {result ? (
+        <Collapsible title="Steps">
+          <ResultRow result={result} hideName live={{ behindNow: current.behindNow[project.id], ready, proposed }} />
+        </Collapsible>
+      ) : null}
+      {isEditing ? <ProjectEditor project={project} global={current.settings} /> : null}
+    </Box>
+  )
+}
+
+function TodayView({ current }: { current: PanelState }) {
+  const selected = sortByRecency(current.projects.filter((project) => project.selected))
+  const open = read(pickerOpen) ?? selected.length === 0
+  return (
+    <Stack gap="md">
+      <Row justify="between" align="center">
+        <Text weight="semibold">{selected.length > 0 ? `Your projects · ${selected.length}` : 'Your projects'}</Text>
+        <Button size="sm" variant="ghost" icon={open ? 'check' : 'edit'} onPress={() => set(pickerOpen, !open)}>
+          {open ? 'Done' : 'Choose projects'}
+        </Button>
+      </Row>
+      {open ? (
+        <Stack gap="md">
+          <Row gap="xs" align="center">
+            <Box grow>
+              <Input
+                type="search"
+                label="Search projects"
+                labelHidden
+                placeholder="Search projects"
+                value={read(query)}
+                onChange={(value) => set(query, value)}
+              />
+            </Box>
+            <IconButton icon="refresh" label="Reload projects" variant="ghost" onPress={reload} />
+          </Row>
+          <ProjectTreeView current={current} />
+        </Stack>
+      ) : (
+        selected.map((project) => <ProjectToday key={project.id} project={project} current={current} />)
+      )}
+      <HistoryView current={current} />
+    </Stack>
+  )
+}
+
 // ——— Panel ———
 
 export default function Panel() {
@@ -1513,94 +1611,67 @@ export default function Panel() {
   }
 
   const selectedCount = current.projects.filter((project) => project.selected).length
-  const withCommands = current.projects.filter(
-    (project) => project.selected && (current.commands[project.id]?.length ?? 0) > 0
-  ).length
   const live = read(progress)
   const busy = current.running || current.checking || current.wrapping || live !== null
+  const showSettings = read(settingsOpen)
 
   return (
     <Stack gap="md">
-      <Row justify="between">
+      <Row justify="between" align="center">
         <Heading>Monstruito</Heading>
-        <Badge tone={selectedCount > 0 ? 'accent' : 'neutral'}>{`${selectedCount} selected`}</Badge>
+        <Row gap="none" align="center">
+          <IconButton
+            icon="download"
+            label="Check for new commits"
+            tooltip="Fetches and counts new commits, without changing anything"
+            variant="ghost"
+            disabled={busy || selectedCount === 0}
+            onPress={checkNow}
+          />
+          <IconButton
+            icon="settings"
+            label="Settings"
+            variant={showSettings ? 'solid' : 'ghost'}
+            tone={showSettings ? 'accent' : 'neutral'}
+            onPress={() => update(settingsOpen, (isOpen) => !isOpen)}
+          />
+        </Row>
       </Row>
-      <ProfileBar current={current} />
-      <Text muted size="sm">
-        {describePlan(current.settings, selectedCount, withCommands)}
-      </Text>
+      {current.profiles.length > 1 || showSettings ? <ProfileBar current={current} /> : null}
       {error ? <Callout tone="danger">{error}</Callout> : null}
       {current.askStartup ? <StartupQuestion /> : null}
-      <Row gap="xs" align="center" wrap>
-        <Button icon="play" disabled={busy || selectedCount === 0} onPress={runNow}>
-          Run now
-        </Button>
-        <Button icon="download" variant="outline" disabled={busy || selectedCount === 0} onPress={checkNow}>
-          Check commits
-        </Button>
-        <Button
-          icon="flag"
-          variant="outline"
-          disabled={busy || selectedCount === 0}
-          tooltip="Asks each agent for a note for tomorrow, reports uncommitted and unpushed work, and closes agents and tabs"
-          onPress={wrapNow}
-        >
-          Wrap up
-        </Button>
-        {busy ? (
-          <Button icon="stop" variant="ghost" tone="danger" disabled={live?.stopping === true} onPress={stopNow}>
-            Stop
+      <Stack gap="xs">
+        <Row gap="xs" align="center" wrap>
+          <Button icon="play" disabled={busy || selectedCount === 0} onPress={runNow}>
+            Start my day
           </Button>
-        ) : null}
-        {!busy && current.openedTerminals > 0 ? (
           <Button
-            icon="close"
-            variant="ghost"
-            tooltip="Closes the command tabs Monstruito opened"
-            onPress={closeTerminals}
+            icon="flag"
+            variant="outline"
+            disabled={busy || selectedCount === 0}
+            tooltip="Each agent saves a note for tomorrow. Then Monstruito reports unsaved work and closes agents and tabs"
+            onPress={wrapNow}
           >
-            {`Close tabs (${current.openedTerminals})`}
+            End my day
           </Button>
-        ) : null}
-      </Row>
+          {busy ? (
+            <Button icon="stop" variant="ghost" tone="danger" disabled={live?.stopping === true} onPress={stopNow}>
+              Stop
+            </Button>
+          ) : null}
+          {!busy && current.openedTerminals > 0 ? (
+            <Button icon="close" variant="ghost" tooltip="Closes the command tabs Monstruito opened" onPress={closeTerminals}>
+              {`Close tabs (${current.openedTerminals})`}
+            </Button>
+          ) : null}
+        </Row>
+        <Text muted size="sm">
+          {describeDay(current.settings, selectedCount)}
+        </Text>
+      </Stack>
       {live ? <ProgressView value={live} /> : null}
-      {current.pending ? <PendingView pending={current.pending} /> : null}
-      {current.lastRun ? (
-        <LastRun
-          run={current.lastRun}
-          now={{ behindNow: current.behindNow ?? {}, ready: current.ready ?? {}, proposed: current.proposed ?? {} }}
-        />
-      ) : null}
-      {current.lastWrap && current.lastWrap.finishedAt > (current.lastRun?.finishedAt ?? 0) ? (
-        <LastWrap record={current.lastWrap} />
-      ) : null}
-      <HistoryView history={current.history} />
       <Separator />
-      <Row gap="xs" align="center">
-        <Box grow>
-          <Input
-            type="search"
-            label="Search projects"
-            labelHidden
-            placeholder="Search projects"
-            value={read(query)}
-            onChange={(value) => {
-              set(query, value)
-              // Buscar es volver a la lista de proyectos.
-              if (value.trim()) set(settingsOpen, false)
-            }}
-          />
-        </Box>
-        <IconButton icon="refresh" label="Reload projects" variant="ghost" onPress={reload} />
-        <IconButton
-          icon="settings"
-          label="Settings"
-          variant={read(settingsOpen) ? 'solid' : 'ghost'}
-          tone={read(settingsOpen) ? 'accent' : 'neutral'}
-          onPress={() => update(settingsOpen, (open) => !open)}
-        />
-      </Row>
-      {read(settingsOpen) ? <SettingsView current={current} /> : <ProjectTreeView current={current} />}
+      {showSettings ? <SettingsView current={current} /> : <TodayView current={current} />}
     </Stack>
   )
 }

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "monstruito",
   "name": "Monstruito",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Gets the projects you choose ready to work on: pulls git, installs dependencies, opens each one's agent and commands, and can brief the agent to finish the job. Wraps up the day with a note for tomorrow.",
   "icon": "assets/icon.png",
   "cover": {
@@ -31,7 +31,7 @@
     "commands": [
       {
         "id": "monstruito.run",
-        "title": "Monstruito: run now"
+        "title": "Monstruito: start my day"
       },
       {
         "id": "monstruito.check",
@@ -39,7 +39,7 @@
       },
       {
         "id": "monstruito.wrap",
-        "title": "Monstruito: wrap up the day"
+        "title": "Monstruito: end my day"
       },
       {
         "id": "monstruito.stop",
@@ -51,7 +51,7 @@
         "id": "status",
         "text": "Monstruito",
         "icon": "rocket",
-        "tooltip": "Monstruito: click to run the startup now",
+        "tooltip": "Monstruito: click to start your day",
         "command": "monstruito.run"
       }
     ],
@@ -240,7 +240,7 @@
           "Get the project ready (brief)",
           "Don't open an agent"
         ],
-        "default": "wait"
+        "default": "brief"
       },
       {
         "key": "onlyWithCommits",

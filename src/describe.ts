@@ -320,8 +320,8 @@ export function notificationFor(run: RunRecord): { title: string; body: string }
 export function pendingHint(projects: PendingCheck['projects'], where: 'panel' | 'status'): string {
   const fetchOnly = projects.filter((project) => project.fetchOnly).length
   if (fetchOnly === projects.length) return 'Already fetched; apply them with git pull.'
-  if (fetchOnly === 0) return where === 'panel' ? 'Run now applies them.' : 'Click to apply them.'
-  const run = where === 'panel' ? 'Run now applies' : 'Click to apply'
+  if (fetchOnly === 0) return where === 'panel' ? 'Start my day applies them.' : 'Click to apply them.'
+  const run = where === 'panel' ? 'Start my day applies' : 'Click to apply'
   return `${run} the rest; the fetch-only ones, with git pull.`
 }
 
@@ -488,7 +488,7 @@ export function notificationForWrap(record: WrapRecord): { title: string; body: 
 
 /** Una frase con lo que hará el arranque, para el panel. */
 export function describePlan(settings: GlobalSettings, selected: number, withCommands = 0): string {
-  const when = settings.runOnStartup ? 'When Orca opens' : 'When you press Run now'
+  const when = settings.runOnStartup ? 'When Orca opens' : 'When you press Start my day'
   const steps: string[] = []
   if (settings.gitMode === 'pull') steps.push('pulls the git changes')
   if (settings.gitMode === 'fetch') steps.push('fetches the changes without moving the branch')
@@ -505,4 +505,70 @@ export function describePlan(settings: GlobalSettings, selected: number, withCom
   }
   const what = steps.length > 1 ? `${steps.slice(0, -1).join(', ')} and ${steps[steps.length - 1]}` : (steps[0] ?? 'does nothing')
   return `${when}, it ${what} in ${plural(selected, 'selected project', 'selected projects')}, except where a project has its own settings.`
+}
+
+// ——— El día de cada proyecto ———
+
+export type DayStatus = { label: string; tone: Tone; next?: string; summary?: string }
+
+/**
+ * El estado de hoy de un proyecto en una etiqueta: lo primero que se ve en su tarjeta. Manda lo más
+ * reciente: el cierre del día si fue después de la última ejecución, si no esa ejecución.
+ */
+export function dayStatus(input: {
+  agent: string
+  result?: ProjectResult
+  ready?: ReadyNote
+  wrap?: WrapResult
+}): DayStatus {
+  const { agent, result, ready, wrap } = input
+  if (wrap) {
+    const left: string[] = []
+    if (wrap.uncommitted) left.push(plural(wrap.uncommitted, 'uncommitted file', 'uncommitted files'))
+    if (wrap.untracked) left.push(plural(wrap.untracked, 'new file', 'new files'))
+    if (wrap.unpushed) left.push(plural(wrap.unpushed, 'unpushed commit', 'unpushed commits'))
+    const summary = left.length > 0 ? `Left: ${left.join(', ')}.` : undefined
+    switch (wrap.note) {
+      case 'saved':
+        return { label: 'Day closed', tone: 'neutral', next: wrap.next ?? undefined, summary }
+      case 'busy':
+        return { label: `${agentLabel(agent)} still working`, tone: 'warning', summary: summary ?? 'It was not interrupted, so it saved no note.' }
+      case 'no-agent':
+        return { label: 'Day closed', tone: 'neutral', summary: summary ?? `No ${agentLabel(agent)} was open, so there is no note.` }
+      case 'cancelled':
+        return { label: 'Stopped', tone: 'neutral', summary }
+      default:
+        return { label: 'No note saved', tone: 'warning', summary: wrap.message ?? summary }
+    }
+  }
+  if (!result) return { label: 'Not started', tone: 'neutral' }
+  const failures = [
+    ...(result.git.kind === 'failed' ? [describeGit(result.git).text] : []),
+    ...(result.agent.kind === 'failed' || result.agent.kind === 'no-workspace' ? [describeAgent(result.agent).text] : []),
+    ...result.deps.filter((step) => step.kind === 'failed').map((step) => describeStep(step).text),
+    ...(result.commands ?? []).filter((command) => command.result === 'failed').map((command) => `${command.name} failed`)
+  ]
+  if (result.brief) {
+    if (ready) return { label: 'Ready', tone: 'success', next: ready.next ?? undefined }
+    return {
+      label: `${agentLabel(agent)} is getting it ready`,
+      tone: 'accent',
+      summary: failures.length > 0 ? `${agentLabel(agent)} is also fixing: ${failures.join(', ')}.` : undefined
+    }
+  }
+  if (isProblem(result)) return { label: 'Needs you', tone: 'danger', summary: failures.join(', ') || undefined }
+  return { label: 'Up to date', tone: 'success' }
+}
+
+/** Una frase con lo que hace «Start my day» con los ajustes de ahora. */
+export function describeDay(settings: GlobalSettings, selected: number): string {
+  if (selected === 0) return 'Choose the projects you work on. Start my day gets them ready; End my day saves where you stopped.'
+  const steps: string[] = []
+  if (settings.gitMode === 'pull') steps.push('pulls the changes')
+  if (settings.gitMode === 'fetch') steps.push('fetches the changes')
+  if (settings.installDeps || settings.installMissing) steps.push('installs what changed')
+  if (settings.mode === 'brief') steps.push(`asks ${agentLabel(settings.agent)} to get each one ready`)
+  else if (settings.mode !== 'none') steps.push(`opens ${agentLabel(settings.agent)}`)
+  const what = steps.length > 1 ? `${steps.slice(0, -1).join(', ')} and ${steps[steps.length - 1]}` : (steps[0] ?? 'does nothing')
+  return `Start my day ${what} in ${plural(selected, 'project', 'projects')}.`
 }

@@ -13,7 +13,7 @@ An [Orca](https://github.com/stablyai/orca) plugin that gets your projects ready
 5. **Agent**: opens Claude (or another agent) the way you choose. With the **brief**, the agent finishes the job: it upgrades dependencies, fixes what failed and tells you the next item (see [Brief and wrap-up](#brief-and-wrap-up)).
 6. **Tab commands**: the project's long-running commands (`npm run dev`…), each in its own tab, and if you want it opens their web page in Orca's browser.
 
-When it finishes it can show you a project to start working there. At the end of the day, **Wrap up** asks each agent for a note for tomorrow, reports what is not committed or pushed, and closes agents and tabs.
+When it finishes it can show you a project to start working there. At the end of the day, **End my day** asks each agent for a note for tomorrow, reports what is not committed or pushed, and closes agents and tabs.
 
 ## Install
 
@@ -31,17 +31,16 @@ The first time you open the panel it asks whether to start when Orca opens or on
 
 In the **Monstruito** panel (cat icon):
 
-- **Profile:** choose which set of projects you work with (for example Work or Home), or create one with **+**.
-- **Choosing projects:** tick the boxes in the tree. It goes by folders, from most to least recent according to your activity in Orca; folders collapse and the open ones are remembered. **Select all N** selects a whole folder. Selected projects move to a separate list at the top.
-- **Run now:** does the same as when Orca opens, with the chosen profile. While it runs, the panel shows which project is at which step.
-- **Check commits:** fetches and counts the commits not applied, without moving anything or opening agents.
-- **Wrap up:** the end-of-day routine (see [Brief and wrap-up](#brief-and-wrap-up)).
+- **Start my day:** pulls, installs and asks the agent to get each project ready (the brief, on by default). While it runs, the panel shows which project is at which step.
+- **End my day:** each agent saves a note for tomorrow; Monstruito reports unsaved work and closes agents and tabs (see [Brief and wrap-up](#brief-and-wrap-up)).
+- **Your projects:** one card per chosen project, with one status (*Ready*, *Claude is getting it ready*, *Needs you*, *Day closed*…), the next item, and, collapsed, what the agent did and every step.
+- **Choose projects:** opens the list to tick projects, by folder, most recent first. **Select all N** selects a whole folder. **Done** goes back to the cards.
+- **Check for new commits** (download icon): fetches and counts new commits, without moving anything or opening agents.
 - **Stop:** stops what is running. What's done stays; what's left doesn't start.
-- **History:** the last run and, collapsed, the 9 before it. The last run follows what you do afterwards: commits you pull by hand stop showing as not applied, and with the brief each project shows **Ready** and its next item once the agent is done.
-- **Reload projects** (↻): asks Orca for the projects again and clears the search. The panel also updates on its own when Orca reports that a workspace was created or removed.
-- **Settings** (⚙): those of all profiles or of the chosen profile, plus export and import.
-- **A project's settings and commands:** the gear next to it.
-- **Close tabs (N):** closes at once the command tabs Monstruito opened. Agents stay open: **Wrap up** closes them after their note.
+- **History:** collapsed at the bottom: the last run and wrap-up with every step, and the runs before them.
+- **Settings** (⚙): those of all profiles or of the chosen profile, profiles, and export and import. The profile picker shows on the main view only when there is more than one profile.
+- **A project's settings and commands:** the gear on its card.
+- **Close tabs (N):** closes at once the command tabs Monstruito opened. Agents stay open: **End my day** closes them after their note.
 
 ## Commands
 
@@ -74,7 +73,7 @@ The routine above is mechanical. The brief and the wrap-up hand the rest to the 
 
 The brief tells the agent never to delete your files, commit, push, reset or stash without asking. If the agent is already open and idle, the brief goes to it; if it is working, it is left alone. Each agent writes `.monstruito/ready.md` when it is done. The panel shows **Ready** and the next item per project, and you get one notification when every project is ready (or after 90 minutes). With the brief, that notification replaces the usual one at the end of the run.
 
-**Wrap up.** At the end of the day, **Wrap up** goes through the selected projects:
+**Wrap up.** At the end of the day, **End my day** goes through the selected projects:
 
 1. It asks each idle agent to write `.monstruito/next.md`: where you stopped and what comes next. An agent that is working is not interrupted.
 2. It reports uncommitted files, new files and unpushed commits. It only looks: it never commits or pushes.

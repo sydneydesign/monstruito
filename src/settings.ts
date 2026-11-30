@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
   agent: 'claude',
   model: '',
   effort: '',
-  mode: 'wait',
+  mode: 'brief',
   onlyWithCommits: false,
   prompt: '',
   staggerSeconds: 0,

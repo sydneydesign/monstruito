@@ -1,5 +1,7 @@
 import { assert, test } from 'orca/testing'
-import { describeAhead, describeGit, describeGitNow, timeOf } from './describe'
+import { dayStatus, describeAhead, describeDay, describeGit, describeGitNow, timeOf } from './describe'
+import { DEFAULT_SETTINGS } from './settings'
+import type { ProjectResult } from './protocol'
 
 test('los commits sin subir salen en su propia etiqueta, solo si hay alguno', () => {
   assert.deepEqual(describeAhead({ kind: 'up-to-date', upstream: 'origin/main', ahead: 1 }), {
@@ -39,4 +41,49 @@ test('la hora sale en inglés y sin caducar, sea cual sea el idioma de Orca', ()
   assert.equal(timeOf(new Date(2026, 10, 27, 9, 5).getTime(), now), 'today at 09:05')
   assert.equal(timeOf(new Date(2026, 10, 26, 18, 4).getTime(), now), 'yesterday at 18:04')
   assert.equal(timeOf(new Date(2026, 10, 20, 7, 0).getTime(), now), '20 Nov at 07:00')
+})
+
+const base: ProjectResult = {
+  projectId: 'api',
+  name: 'api',
+  path: 'D:/api',
+  git: { kind: 'up-to-date', upstream: 'origin/main' },
+  agent: { kind: 'launched', agent: 'claude', withPrompt: true, brief: true },
+  deps: [],
+  commands: [],
+  worktrees: []
+}
+
+test('cada proyecto dice en una etiqueta cómo está hoy', () => {
+  assert.deepEqual(dayStatus({ agent: 'claude' }), { label: 'Not started', tone: 'neutral' })
+  assert.equal(dayStatus({ agent: 'claude', result: base }).label, 'Up to date')
+  const failed = { ...base, deps: [{ command: 'npm install', kind: 'failed' as const, message: 'x' }] }
+  assert.deepEqual(dayStatus({ agent: 'claude', result: failed }), { label: 'Needs you', tone: 'danger', summary: 'npm install failed' })
+
+  const briefed = { ...failed, brief: { sentAt: 1 } }
+  const working = dayStatus({ agent: 'claude', result: briefed })
+  assert.equal(working.label, 'Claude is getting it ready')
+  assert.equal(working.summary, 'Claude is also fixing: npm install failed.')
+  assert.deepEqual(dayStatus({ agent: 'claude', result: briefed, ready: { at: 1, next: 'pricing', text: '' } }), {
+    label: 'Ready',
+    tone: 'success',
+    next: 'pricing'
+  })
+
+  const wrap = { projectId: 'api', name: 'api', note: 'saved' as const, next: 'tests', uncommitted: 1, untracked: 0, unpushed: 2, closed: 1, left: 0 }
+  assert.deepEqual(dayStatus({ agent: 'claude', result: briefed, wrap }), {
+    label: 'Day closed',
+    tone: 'neutral',
+    next: 'tests',
+    summary: 'Left: 1 uncommitted file, 2 unpushed commits.'
+  })
+})
+
+test('el texto bajo los botones dice qué hará Start my day', () => {
+  assert.equal(
+    describeDay(DEFAULT_SETTINGS, 3),
+    'Start my day pulls the changes, installs what changed and asks Claude to get each one ready in 3 projects.'
+  )
+  assert.equal(describeDay({ ...DEFAULT_SETTINGS, gitMode: 'none', mode: 'wait', installDeps: false, installMissing: false }, 1), 'Start my day opens Claude in 1 project.')
+  assert.match(describeDay(DEFAULT_SETTINGS, 0), /^Choose the projects you work on\./)
 })
