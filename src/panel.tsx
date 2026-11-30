@@ -1212,7 +1212,7 @@ function ProjectTreeView({ current }: { current: PanelState }) {
         </Box>
       ) : (
         <Text muted size="sm">
-          Select the projects you want ready when Orca opens: they move to a separate list, at the top.
+          Tick the projects you work on. They move to a separate list, at the top.
         </Text>
       )}
       {allSelected.length > 0 ? <Separator /> : null}
