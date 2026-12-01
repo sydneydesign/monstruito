@@ -7,7 +7,8 @@ import type { OpenRequest } from './requests'
 export type BriefContext = {
   project: string
   branch: string | null
-  git: GitOutcome
+  /** Lo que hizo git; null en la vista previa, antes de empezar el día. */
+  git: GitOutcome | null
   /** Lo que falló en la rutina, ya explicado. */
   failures: string[]
   /** Lo que sigue abierto en Requests para este proyecto. */
@@ -21,7 +22,8 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 const oneLine = (text: string) => text.replace(/\s*\r?\n\s*/g, ' ').replace(/\s+/g, ' ').trim()
 
-function gitLine(git: GitOutcome): string {
+function gitLine(git: GitOutcome | null): string {
+  if (!git) return '[what git did goes here when the day starts]'
   switch (git.kind) {
     case 'updated':
       return `I pulled ${plural(git.count, 'new commit', 'new commits')} from ${git.upstream}${git.rebased ? ', rebasing your local commits on top' : ''}`

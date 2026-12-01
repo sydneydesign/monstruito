@@ -157,6 +157,17 @@ async function startClaude(
   return { kind: 'launched', brief: brief !== undefined }
 }
 
+/** El brief que recibiría un proyecto ahora, antes de empezar: sin lo que hará git. */
+export async function previewBrief(
+  deps: Pick<RunDeps, 'readText' | 'requestsFile'>,
+  project: Project,
+  branch: string | null,
+  extra: string
+): Promise<string> {
+  const requests = await openRequests(deps.readText, deps.requestsFile, project.name).catch(() => [])
+  return buildBrief({ project: project.name, branch: shortBranch(branch), git: null, failures: [], requests, extra })
+}
+
 /** El brief de un proyecto: la rutina que acaba de pasar y lo abierto en Requests. */
 async function prepareBrief(
   deps: RunDeps,

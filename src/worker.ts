@@ -22,6 +22,7 @@ import {
   mainWorkspace,
   mapLimit,
   openClaudes,
+  previewBrief,
   runProjects,
   type OpenedTerminal,
   type Project
@@ -215,6 +216,19 @@ export function createActivate(deps: WorkerDeps) {
       }
     }
 
+    /** El brief que recibiría ahora cada proyecto, para verlo antes de empezar el día. */
+    async function previews(projects: Project[], extra: string): Promise<Record<string, string>> {
+      if (projects.length === 0) return {}
+      const { workspaces } = await orca.host.call('workspace.list').catch(() => ({ workspaces: [] as { id: string; projectId?: string | null; path: string; branch: string | null }[] }))
+      const entries = await Promise.all(
+        projects.map(async (project) => {
+          const branch = mainWorkspace(workspaces, project)?.branch ?? null
+          return [project.id, await previewBrief({ readText: deps.readText, requestsFile: deps.requestsFile }, project, branch, extra)] as const
+        })
+      )
+      return Object.fromEntries(entries)
+    }
+
     async function state(): Promise<PanelState> {
       const [settings, selection, readOnly, projects, lastUsed, lastRun, lastWrap, asked] = await Promise.all([
         readSettings(),
@@ -228,7 +242,9 @@ export function createActivate(deps: WorkerDeps) {
       ])
       const chosen = new Set(selection)
       const quiet = new Set(readOnly)
+      const preview = await previews(projects.filter((project) => chosen.has(project.id) && !quiet.has(project.id)), settings.extra)
       return {
+        preview,
         running,
         wrapping,
         progress,

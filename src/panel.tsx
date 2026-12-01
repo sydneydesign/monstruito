@@ -30,17 +30,7 @@ import {
 } from 'orca'
 import { dayStatus, describeProgress, liveStep, stepRows, timeOf } from './describe'
 import type { PanelState, ProjectRow, Progress as RunProgress } from './protocol'
-import {
-  buildTree,
-  defaultExpanded,
-  filterTree,
-  folderOf,
-  matchesQuery,
-  sortByRecency,
-  usedAgo,
-  type FolderNode,
-  type TreeNode
-} from './tree'
+import { buildTree, folderOf, matchesQuery, sortByRecency, usedAgo } from './tree'
 
 // ——— Estado del panel ———
 
@@ -50,8 +40,6 @@ const state = atom<PanelState | null>(null)
 const progress = atom<RunProgress | null>(null)
 const query = atom('')
 const failure = atom<string | null>(null)
-/** Carpetas abiertas; null hasta que la persona abre o cierra alguna. Se recuerda entre usos. */
-const expanded = atom<string[] | null>('expanded', null, { persist: 'plugin' })
 /** Si se ve la lista para elegir proyectos; null hasta que la persona la abre o cierra. */
 const pickerOpen = atom<boolean | null>('pickerOpen', null, { persist: 'plugin' })
 const settingsOpen = atom(false)
@@ -119,84 +107,29 @@ export function setup(ctx: PanelContext): void {
 
 // ——— Elegir proyectos ———
 
-type TreeView = { isOpen: (key: string) => boolean; setOpen: (key: string, open: boolean) => void; now: number }
-
-function ProjectItem({ project, folder, view }: { project: ProjectRow; folder?: string; view: TreeView }) {
-  const used = project.lastUsedAt === null ? 'Not used in Orca' : `Used ${usedAgo(project.lastUsedAt, view.now)}`
-  return (
-    <Checkbox
-      label={project.name}
-      description={folder ? `${folder} · ${used}` : used}
-      checked={project.selected}
-      onChange={(checked) => {
-        // Elegir proyectos deja la lista abierta hasta pulsar Done.
-        if (read(pickerOpen) === null) set(pickerOpen, true)
-        void choose([project.id], checked)
-      }}
-    />
-  )
-}
-
-function folderSummary(folder: FolderNode, now: number): string {
-  const parts = [`${folder.total} ${folder.total === 1 ? 'project' : 'projects'}`]
-  if (folder.lastUsedAt !== null) parts.push(`used ${usedAgo(folder.lastUsedAt, now)}`)
-  return parts.join(' · ')
-}
-
-/** Todos los proyectos de una carpeta, también los de sus subcarpetas. */
-function projectIdsIn(folder: FolderNode): string[] {
-  return [
-    ...folder.projects.map((project) => project.id),
-    ...folder.children.flatMap((child) => (child.kind === 'project' ? [child.project.id] : projectIdsIn(child)))
-  ]
-}
-
-function NodeView({ node, view }: { node: TreeNode; view: TreeView }) {
-  if (node.kind === 'project') return <ProjectItem project={node.project} view={view} />
-  return (
-    <Collapsible
-      title={node.name}
-      description={folderSummary(node, view.now)}
-      open={view.isOpen(node.key)}
-      onChange={(open) => view.setOpen(node.key, open)}
-    >
-      <Box paddingX="sm" gap="xs">
-        <Row>
-          <Button size="sm" variant="ghost" icon="check" onPress={() => void choose(projectIdsIn(node), true)}>
-            {`Select all ${node.total}`}
-          </Button>
-        </Row>
-        {node.projects.map((project) => (
-          <ProjectItem key={project.id} project={project} folder="This folder" view={view} />
-        ))}
-        {node.children.map((child) => (
-          <NodeView key={child.key} node={child} view={view} />
-        ))}
-      </Box>
-    </Collapsible>
-  )
-}
-
-/** Arriba los marcados; debajo el resto, en el árbol de carpetas. */
+/**
+ * Una sola lista: arriba los elegidos, debajo el resto de más reciente a más antiguo. Cada uno dice
+ * en qué carpeta está, así que no hace falta abrir carpetas.
+ */
 function Picker({ current }: { current: PanelState }) {
   const search = read(query)
-  const searching = search.trim().length > 0
-  const selected = current.projects.filter((project) => project.selected)
-  const marked = sortByRecency(selected.filter((project) => matchesQuery(project, search)))
   const base = buildTree(current.projects).base
-  const tree = buildTree(current.projects.filter((project) => !project.selected))
-  const nodes = filterTree(tree.nodes, search)
-  const open = new Set(read(expanded) ?? defaultExpanded(tree.nodes))
-  const view: TreeView = {
-    now: Date.now(),
-    isOpen: (key) => searching || open.has(key),
-    setOpen: (key, isOpen) => {
-      if (searching) return
-      const next = new Set(open)
-      if (isOpen) next.add(key)
-      else next.delete(key)
-      set(expanded, [...next])
-    }
+  const now = Date.now()
+  const shown = current.projects.filter((project) => matchesQuery(project, search))
+  const selected = sortByRecency(shown.filter((project) => project.selected))
+  const rest = sortByRecency(shown.filter((project) => !project.selected))
+  const item = (project: ProjectRow) => {
+    const used = project.lastUsedAt === null ? 'not used in Orca' : `used ${usedAgo(project.lastUsedAt, now)}`
+    const folder = folderOf(project.path, base)
+    return (
+      <Checkbox
+        key={project.id}
+        label={project.name}
+        description={folder ? `${folder} · ${used}` : `${used.charAt(0).toUpperCase()}${used.slice(1)}`}
+        checked={project.selected}
+        onChange={(checked) => void choose([project.id], checked)}
+      />
+    )
   }
   return (
     <Stack gap="md">
@@ -214,30 +147,18 @@ function Picker({ current }: { current: PanelState }) {
         <IconButton icon="refresh" label="Reload projects" variant="ghost" onPress={reload} />
       </Row>
       {selected.length > 0 ? (
-        <Box border="accent" radius="md" padding="sm" gap="xs">
-          <Text weight="semibold">{`Selected · ${selected.length}`}</Text>
-          {marked.map((project) => (
-            <ProjectItem key={project.id} project={project} folder={folderOf(project.path, base)} view={view} />
-          ))}
-        </Box>
-      ) : (
-        <Text muted size="sm">
-          Tick the projects you work on.
-        </Text>
-      )}
+        <Stack gap="xs">
+          <Text muted size="xs" weight="medium">
+            {`SELECTED · ${selected.length}`}
+          </Text>
+          {selected.map(item)}
+        </Stack>
+      ) : null}
       <Stack gap="xs">
-        {tree.base ? (
-          <Text muted size="xs">
-            {`In ${tree.base}, most recent first`}
-          </Text>
-        ) : null}
-        {nodes.length === 0 ? (
-          <Text muted size="sm">
-            {tree.nodes.length === 0 ? 'All projects are selected.' : 'No project matches.'}
-          </Text>
-        ) : (
-          nodes.map((node) => <NodeView key={node.key} node={node} view={view} />)
-        )}
+        <Text muted size="xs" weight="medium">
+          {rest.length > 0 ? 'ALL PROJECTS, MOST RECENT FIRST' : search ? 'NO OTHER PROJECT MATCHES' : 'ALL PROJECTS ARE SELECTED'}
+        </Text>
+        {rest.map(item)}
       </Stack>
     </Stack>
   )
@@ -292,6 +213,14 @@ function ProjectCard({ project, current, live }: { project: ProjectRow; current:
         <Collapsible title="What Claude got" description="The exact brief, as sent">
           <Text size="xs">{result.prompt}</Text>
         </Collapsible>
+      ) : current.preview[project.id] ? (
+        <Collapsible title="What Claude will get" description="The brief for Start my day; git fills in the bracket">
+          <Text size="xs">{current.preview[project.id]}</Text>
+        </Collapsible>
+      ) : project.readOnly ? (
+        <Text muted size="xs">
+          Read-only: Claude opens with no brief.
+        </Text>
       ) : null}
       <Switch
         label="Read-only: pull and open Claude, no brief"

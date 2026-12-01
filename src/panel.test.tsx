@@ -29,6 +29,7 @@ function panelState(overrides: Partial<PanelState> = {}): PanelState {
     askStartup: false,
     runOnStartup: false,
     extra: '',
+    preview: {},
     ...overrides
   }
 }
@@ -85,11 +86,11 @@ test('elige proyectos en la lista y los guarda', async () => {
   assert.ok(view.find({ text: 'Your projects · 1' }))
   assert.ok(view.find({ text: 'api' }), 'la tarjeta del proyecto elegido')
   await view.press({ text: 'Choose projects' })
-  assert.ok(view.find({ text: 'Selected · 1' }))
+  assert.ok(view.find({ text: 'SELECTED · 1' }))
   await view.toggle({ label: 'web' })
   assert.deepEqual(selections, [{ projectIds: ['web'], selected: true }])
   assert.ok(view.find({ text: 'Your projects · 2' }))
-  assert.ok(view.find({ text: 'All projects are selected.' }))
+  assert.ok(view.find({ text: 'ALL PROJECTS ARE SELECTED' }))
   await view.type({ label: 'Search projects' }, 'ap')
   assert.ok(view.find({ label: 'api' }))
   assert.equal(view.find({ label: 'web' }), null)
@@ -100,27 +101,15 @@ test('elige proyectos en la lista y los guarda', async () => {
   await view.unmount()
 })
 
-test('agrupa en carpetas plegables y una carpeta se marca entera', async () => {
-  const many: { projectIds: string[]; selected: boolean }[] = []
-  const host = mockHost({
-    requests: {
-      'state.get': () => panelState({ projects: NESTED }),
-      'selection.set': (input) => {
-        many.push(input)
-        return panelState({ projects: NESTED })
-      }
-    }
-  })
+test('la lista es plana: los elegidos arriba, el resto de más reciente a más antiguo, con su carpeta', async () => {
+  const host = mockHost({ requests: { 'state.get': () => panelState({ projects: NESTED }) } })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: 'In D:/Trabajo, most recent first' }))
+  assert.equal(view.findAll({ type: 'Collapsible' }).length, 0, 'sin carpetas que abrir')
   assert.deepEqual(
-    view.findAll({ type: 'Collapsible' }).map((element) => element.label),
-    ['Empresa/Repositorios', 'Proyectos']
+    view.findAll({ type: 'Checkbox' }).map((element) => element.label),
+    ['intranet', 'apuntes', 'blog', 'forge', 'portfolio', 'tienda']
   )
-  assert.equal(view.find({ label: 'blog' }), null, 'Proyectos empieza cerrada')
-  await view.toggle({ type: 'Collapsible', label: 'Proyectos' })
-  await view.press({ text: 'Select all 3' })
-  assert.deepEqual(many, [{ projectIds: ['blog', 'portfolio', 'forge'], selected: true }])
+  assert.equal(view.find({ label: 'blog' })?.props.description, 'Proyectos/Astro · used yesterday')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -191,6 +180,15 @@ test('la tarjeta enseña lo que recibió Claude, si está listo, y el interrupto
 
   await view.toggle({ label: 'Read-only: pull and open Claude, no brief' })
   assert.deepEqual(readOnly, [{ projectId: 'api', readOnly: true }])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('antes de empezar, la tarjeta enseña el brief que recibirá Claude', async () => {
+  const host = mockHost({ requests: { 'state.get': () => panelState({ preview: { api: 'Monstruito just prepared api on main: [what git did goes here when the day starts].' } }) } })
+  const view = await mount(panel, { host })
+  await view.toggle({ type: 'Collapsible', label: 'What Claude will get' })
+  assert.ok(view.find({ text: /\[what git did goes here when the day starts\]/ }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

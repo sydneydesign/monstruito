@@ -133,6 +133,8 @@ export type PanelState = {
   runOnStartup: boolean
   /** Instrucciones que se añaden a cada brief. */
   extra: string
+  /** El brief que recibiría ahora cada proyecto elegido que no es de solo lectura. */
+  preview: Record<string, string>
 }
 
 declare module 'orca' {
