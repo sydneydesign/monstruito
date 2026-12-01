@@ -507,9 +507,20 @@ async function runProject(
     const brief =
       settings.mode === 'brief' ? await prepareBrief(deps, project, main, settings, result, commands.length > 0) : undefined
     const sentAt = (deps.now ?? Date.now)()
-    result.agent = await startAgent(deps, main, project, settings, result.git, gate, brief).catch(
-      (error): AgentOutcome => ({ kind: 'failed', message: errorMessage(error) })
-    )
+    const tryAgent = () => startAgent(deps, main, project, settings, result.git, gate, brief)
+    result.agent = await tryAgent()
+      .catch(async (error) => {
+        // Orca a veces rechaza la primera llamada de una ejecución ("not enabled with current
+        // consent") y la siguiente pasa: se reintenta una vez.
+        if (!/consent/i.test(errorMessage(error)) || stopped()) throw error
+        deps.log(`${project.name}: Orca refused the agent step (${errorMessage(error)}); trying again`)
+        await deps.sleep(3000)
+        return tryAgent()
+      })
+      .catch((error): AgentOutcome => {
+        deps.log(`${project.name}: the agent step failed: ${errorMessage(error)}`)
+        return { kind: 'failed', message: errorMessage(error) }
+      })
     if (result.agent.kind === 'briefed' || (result.agent.kind === 'launched' && result.agent.brief)) {
       result.brief = { sentAt }
     }
