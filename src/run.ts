@@ -228,12 +228,38 @@ async function startAgent(
     )
     return { kind: 'launched', agent, withPrompt: prompt !== undefined, model, ...(brief ? { brief: true } : {}) }
   }
-  const { terminalId } = await gate(() =>
-    host.call('agent.launch', prompt ? { workspaceId: workspace.id, agent, prompt } : { workspaceId: workspace.id, agent })
-  )
+  // Sin `prompt`: Orca no lo entrega a un agente que se abre sin pestaña a la vista (se queda en
+  // blanco). Se abre vacío, se espera a que esté listo y se le escribe, como a uno ya abierto.
+  const { terminalId } = await gate(() => host.call('agent.launch', { workspaceId: workspace.id, agent }))
   // Para el cierre del día: Orca deja cerrar los terminales que abrió el plugin.
   deps.terminalOpened?.({ terminalId, title: agentLabel(agent), project: project.name, kind: 'agent' })
-  return { kind: 'launched', agent, withPrompt: prompt !== undefined, ...(brief ? { brief: true } : {}) }
+  const delivered = prompt === undefined || (await typeWhenReady(deps, workspace.id, terminalId, prompt))
+  if (!delivered) deps.log(`${project.name}: the agent opened but did not take the prompt`)
+  return { kind: 'launched', agent, withPrompt: prompt !== undefined && delivered, ...(brief && delivered ? { brief: true } : {}) }
+}
+
+/** Cuánto se espera a que un agente recién abierto esté listo para escribirle. */
+const READY_TIMEOUT = 120_000
+const READY_POLL = 1000
+
+/**
+ * Espera a que Orca dé al agente recién abierto por esperando y le escribe `text`. Si en
+ * `READY_TIMEOUT` no lo da por listo, se le escribe igualmente: es mejor que dejarlo en blanco.
+ */
+export async function typeWhenReady(deps: RunDeps, workspaceId: string, terminalId: string, text: string): Promise<boolean> {
+  const { host } = deps
+  for (let waited = 0; waited < READY_TIMEOUT; waited += READY_POLL) {
+    if (deps.signal?.aborted) return false
+    await deps.sleep(READY_POLL)
+    const agents = await host
+      .call('agents.list', { workspaceId })
+      .then((result) => result.agents)
+      .catch(() => [])
+    const self = agents.find((item) => item.terminalId === terminalId)
+    if (self && IDLE.has(self.state)) break
+  }
+  const sent = await host.call('terminal.sendText', { terminalId, text, enter: true }).catch(() => ({ accepted: false }))
+  return sent.accepted
 }
 
 /** El brief de un proyecto: la rutina que acaba de pasar, su nota de ayer y lo abierto en Requests. */

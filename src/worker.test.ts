@@ -226,6 +226,15 @@ function lastRun(host: { data(): { storage: Record<string, unknown> } }): RunRec
 
 type Launch = { workspaceId: string; agent: string; prompt?: string }
 
+/** Los agentes abiertos, cada uno con lo que se le escribió al estar listo (el prompt va aparte). */
+function launched(host: { callsOf: (method: string) => unknown[] }): Launch[] {
+  const typed = host.callsOf('terminal.sendText') as { terminalId: string; text: string }[]
+  return (host.callsOf('agent.launch') as Launch[]).map((launch) => {
+    const text = typed.find((item) => item.terminalId === 't1')?.text
+    return text === undefined ? launch : { ...launch, prompt: text }
+  })
+}
+
 async function until(condition: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !condition(); i++) await new Promise((r) => setTimeout(r, 1))
   assert.ok(condition(), 'la condición no llegó a cumplirse')
@@ -239,7 +248,7 @@ test('al abrir Orca trae los cambios y abre Claude con el resumen', async () => 
   const worker = await mount()
 
   assert.ok(repo.calls.some((args) => args.join(' ') === 'merge --ff-only --no-autostash @{u}'))
-  const launches = host.callsOf('agent.launch') as Launch[]
+  const launches = launched(host)
   assert.equal(launches.length, 1)
   assert.equal(launches[0].workspaceId, WORKSPACE.id)
   assert.equal(launches[0].agent, 'claude')
@@ -338,7 +347,7 @@ test('en modo solo descargar no mueve la rama y cuenta los commits sin aplicar',
     count: 2,
     commits: ['bbb Uno', 'ccc Dos']
   })
-  const [launch] = host.callsOf('agent.launch') as Launch[]
+  const [launch] = launched(host)
   assert.ok(launch.prompt?.includes('not in your branch yet'))
   await worker.deactivate()
 })
@@ -442,7 +451,7 @@ test('el prompt propio rellena las variables y va siempre en modo prompt', async
     }
   })
   const worker = await mount()
-  assert.deepEqual(host.callsOf('agent.launch'), [
+  assert.deepEqual(launched(host), [
     {
       workspaceId: WORKSPACE.id,
       agent: 'codex',
@@ -458,7 +467,7 @@ test('los ajustes de un proyecto mandan sobre los globales', async () => {
     storage: { selection: ['p1'], overrides: { p1: { agent: 'copilot', mode: 'summarize', prompt: 'Hola {proyecto}' } } }
   })
   const worker = await mount()
-  assert.deepEqual(host.callsOf('agent.launch'), [{ workspaceId: WORKSPACE.id, agent: 'copilot', prompt: 'Hola web' }])
+  assert.deepEqual(launched(host), [{ workspaceId: WORKSPACE.id, agent: 'copilot', prompt: 'Hola web' }])
   await worker.deactivate()
 })
 
@@ -1125,7 +1134,7 @@ test('con brief abre el agente con la rutina, la nota de ayer y Requests, y avis
   )
   const worker = await mount()
 
-  const [launch] = host.callsOf('agent.launch') as { prompt?: string }[]
+  const [launch] = launched(host)
   assert.ok(launch.prompt?.includes('Monstruito just prepared web on main: I pulled 1 new commit from origin/main.'))
   assert.ok(launch.prompt?.includes('Get this project ready'))
   assert.ok(launch.prompt?.includes('says: "Stopped at pricing. Next: the header"'))
