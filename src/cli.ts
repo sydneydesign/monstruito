@@ -3,6 +3,7 @@
 // una dirección en el navegador de Orca (`orca tab create`).
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 export type ModelLaunch = {
@@ -50,6 +51,24 @@ export function explainCliFailure(stdout: string, stderr: string, fallback: stri
   return text || fallback
 }
 
+/**
+ * El entorno para la CLI. Orca arranca el worker sin APPDATA, y sin él la CLI no encuentra Orca
+ * ("APPDATA is not set"). En Windows se rehacen desde la carpeta del usuario.
+ */
+export function cliEnv(
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+  home: string = homedir()
+): Record<string, string | undefined> {
+  if (platform !== 'win32') return env
+  return {
+    ...env,
+    USERPROFILE: env.USERPROFILE || home,
+    APPDATA: env.APPDATA || join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+  }
+}
+
 /** Ejecuta la CLI de Orca con `--json` y resuelve con su `result`, o falla con su mensaje. */
 export type OrcaCli = (args: string[], timeoutMs?: number) => Promise<unknown>
 
@@ -61,7 +80,7 @@ export function createOrcaCli(execPath = process.execPath): OrcaCli {
         reject(new Error("Can't find the Orca CLI."))
         return
       }
-      execFile(cli, args, { timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
+      execFile(cli, args, { timeout: timeoutMs, windowsHide: true, env: cliEnv(process.env) }, (error, stdout, stderr) => {
         const out = String(stdout ?? '')
         let parsed: { ok?: boolean; result?: unknown } | null = null
         try {

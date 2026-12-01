@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { buildLaunchArgs, explainCliFailure, findOrcaCli, parsePorts, waitForWeb, type Port } from './cli'
+import { buildLaunchArgs, cliEnv, explainCliFailure, findOrcaCli, parsePorts, waitForWeb, type Port } from './cli'
 
 test('lee los puertos de orca ports', () => {
   assert.deepEqual(
@@ -68,4 +68,13 @@ test('explica los fallos de la CLI', () => {
   )
   assert.equal(explainCliFailure('', 'boom\nstack', 'x'), 'boom')
   assert.equal(explainCliFailure('', '', 'x'), 'x')
+})
+
+test('en Windows la CLI recibe APPDATA aunque el worker no lo tenga', () => {
+  const env = cliEnv({ PATH: 'x' }, 'win32', 'C:\Users\ana')
+  assert.equal(env.PATH, 'x')
+  assert.ok(env.APPDATA?.endsWith(join('AppData', 'Roaming')))
+  assert.ok(env.LOCALAPPDATA?.endsWith(join('AppData', 'Local')))
+  assert.equal(cliEnv({ APPDATA: 'D:\data' }, 'win32', 'C:\Users\ana').APPDATA, 'D:\data')
+  assert.deepEqual(cliEnv({ PATH: 'x' }, 'darwin', '/Users/ana'), { PATH: 'x' })
 })
