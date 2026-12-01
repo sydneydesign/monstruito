@@ -64,6 +64,8 @@ export type RunDeps = {
   web?: WebOpener
   /** Cada pestaña de comando o agente que se abre, para poder cerrarlas luego. */
   terminalOpened?: (terminal: OpenedTerminal) => void
+  /** Los terminales de agente que Monstruito abrió en un proyecto y siguen apuntados. */
+  ownAgentTerminals?: (project: Project) => Promise<string[]>
   /** Para el brief: las notas de `.monstruito/` y la lista de Requests. */
   notes?: NoteFiles
   requestsFile?: string
@@ -170,6 +172,19 @@ export function buildPrompt(settings: ProjectSettings, git: GitOutcome, project:
 /** Un agente que espera o ha terminado: se le puede escribir sin interrumpirle. */
 const IDLE = new Set(['waiting', 'done'])
 
+type ListedAgent = HostMethods['agents.list']['result']['agents'][number]
+
+/**
+ * Orca lista sin `terminalId` los agentes abiertos sin pestaña a la vista, que son los que abre
+ * Monstruito. A esos se les pone, por orden, uno de los terminales de agente que abrió Monstruito
+ * en el proyecto y que ningún otro agente de la lista tiene ya.
+ */
+export function fillTerminalIds(agents: ListedAgent[], own: string[]): ListedAgent[] {
+  const taken = new Set(agents.map((item) => item.terminalId).filter(Boolean))
+  const free = own.filter((id) => !taken.has(id))
+  return agents.map((item) => (item.terminalId || free.length === 0 ? item : { ...item, terminalId: free.shift()! }))
+}
+
 async function startAgent(
   deps: RunDeps,
   workspace: Workspace,
@@ -184,8 +199,9 @@ async function startAgent(
   if (settings.onlyWithCommits && newCommits(git) === 0) return { kind: 'no-commits' }
   const agent = settings.agent
 
+  const own = (await deps.ownAgentTerminals?.(project).catch(() => [])) ?? []
   const { agents } = await host.call('agents.list', { workspaceId: workspace.id })
-  const open = agents.filter((item) => item.agent === agent)
+  const open = fillTerminalIds(agents, own).filter((item) => item.agent === agent)
   if (open.length > 0) {
     // Con brief, al que ya está abierto y sin trabajar se le escribe; al que trabaja no se le interrumpe.
     const idle = brief ? open.find((item) => item.terminalId && IDLE.has(item.state)) : undefined
@@ -233,7 +249,7 @@ async function startAgent(
   const { terminalId } = await gate(() => host.call('agent.launch', { workspaceId: workspace.id, agent }))
   // Para el cierre del día: Orca deja cerrar los terminales que abrió el plugin.
   deps.terminalOpened?.({ terminalId, title: agentLabel(agent), project: project.name, kind: 'agent' })
-  const delivered = prompt === undefined || (await typeWhenReady(deps, workspace.id, terminalId, prompt))
+  const delivered = prompt === undefined || (await typeWhenReady(deps, workspace.id, terminalId, agent, prompt))
   if (!delivered) deps.log(`${project.name}: the agent opened but did not take the prompt`)
   return { kind: 'launched', agent, withPrompt: prompt !== undefined && delivered, ...(brief && delivered ? { brief: true } : {}) }
 }
@@ -243,11 +259,19 @@ const READY_TIMEOUT = 120_000
 const READY_POLL = 1000
 
 /**
- * Espera a que Orca dé al agente recién abierto por esperando y le escribe `text`. Si en
- * `READY_TIMEOUT` no lo da por listo, se le escribe igualmente: es mejor que dejarlo en blanco.
+ * Espera a que Orca dé al agente recién abierto por esperando y le escribe `text`. Es él si tiene
+ * este `terminalId`, o si Orca lo lista sin terminal (abierto sin pestaña a la vista) y pasó a
+ * esperar después de abrirlo. Si en `READY_TIMEOUT` no está listo, se le escribe igualmente.
  */
-export async function typeWhenReady(deps: RunDeps, workspaceId: string, terminalId: string, text: string): Promise<boolean> {
+export async function typeWhenReady(
+  deps: RunDeps,
+  workspaceId: string,
+  terminalId: string,
+  agent: string,
+  text: string
+): Promise<boolean> {
   const { host } = deps
+  const launchedAt = (deps.now ?? Date.now)() - 1000
   for (let waited = 0; waited < READY_TIMEOUT; waited += READY_POLL) {
     if (deps.signal?.aborted) return false
     await deps.sleep(READY_POLL)
@@ -255,8 +279,13 @@ export async function typeWhenReady(deps: RunDeps, workspaceId: string, terminal
       .call('agents.list', { workspaceId })
       .then((result) => result.agents)
       .catch(() => [])
-    const self = agents.find((item) => item.terminalId === terminalId)
-    if (self && IDLE.has(self.state)) break
+    const ready = agents.some(
+      (item) =>
+        IDLE.has(item.state) &&
+        (item.terminalId === terminalId ||
+          (item.terminalId === null && item.agent === agent && item.stateStartedAt >= launchedAt))
+    )
+    if (ready) break
   }
   const sent = await host.call('terminal.sendText', { terminalId, text, enter: true }).catch(() => ({ accepted: false }))
   return sent.accepted

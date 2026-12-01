@@ -54,6 +54,7 @@ import type {
 } from './protocol'
 import {
   errorMessage,
+  fillTerminalIds,
   lastUsedByProject,
   listLocalProjects,
   mapLimit,
@@ -496,6 +497,10 @@ export function createActivate(deps: WorkerDeps) {
             exists: deps.exists,
             web: deps.web,
             terminalOpened: (terminal) => void rememberTerminal(terminal),
+            ownAgentTerminals: async (project) =>
+              (await readOpened())
+                .filter((item) => item.project === project.name && item.kind === 'agent')
+                .map((item) => item.terminalId),
             notes: deps.notes,
             requestsFile: deps.requestsFile,
             now: deps.now,
@@ -682,8 +687,15 @@ export function createActivate(deps: WorkerDeps) {
       const main = workspaces.find(
         (row) => row.projectId === project.id && normalizePath(row.path) === normalizePath(project.path)
       )
+      const ownAgents = opened
+        .filter((item) => item.project === project.name && item.kind === 'agent')
+        .map((item) => item.terminalId)
       const listAgents = async () =>
-        main ? (await orca.host.call('agents.list', { workspaceId: main.id })).agents.filter((agent) => agent.terminalId) : []
+        main
+          ? fillTerminalIds((await orca.host.call('agents.list', { workspaceId: main.id })).agents, ownAgents).filter(
+              (agent) => agent.terminalId
+            )
+          : []
       const noteFile = notePath(project.path, NEXT_NOTE)
 
       // 1. La nota para mañana, del agente que no está trabajando.

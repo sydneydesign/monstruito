@@ -1165,6 +1165,24 @@ test('con brief abre el agente con la rutina, la nota de ayer y Requests, y avis
   await worker.deactivate()
 })
 
+test('con brief, un agente sin pestaña que Orca lista sin terminal recibe el brief en el que abrió Monstruito', async () => {
+  const { host, mount } = setupWorker(fakeRepo().git, {
+    settings: { mode: 'brief' },
+    agents: [{ ...CLAUDE_OPEN, terminalId: null }],
+    storage: {
+      selection: ['p1'],
+      openedTerminals: [{ terminalId: 'term_own', title: 'Claude', project: 'web', kind: 'agent' }]
+    }
+  })
+  const worker = await mount()
+  const [sent] = host.callsOf('terminal.sendText') as Sent[]
+  assert.equal(sent?.terminalId, 'term_own')
+  assert.ok(sent.text.includes('Get this project ready'))
+  assert.deepEqual(lastRun(host).results[0].agent, { kind: 'briefed', agent: 'claude' })
+  assert.deepEqual(host.callsOf('agent.launch'), [])
+  await worker.deactivate()
+})
+
 test('con brief, a un agente ya abierto y parado se le escribe; si trabaja, no se le toca', async () => {
   const idle = setupWorker(fakeRepo().git, { settings: { mode: 'brief' }, agents: [CLAUDE_OPEN] })
   const first = await idle.mount()
