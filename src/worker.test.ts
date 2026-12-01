@@ -267,6 +267,8 @@ test('migra la selección del perfil activo y los proyectos que no recibían el 
   assert.deepEqual(state.projects, [{ ...state.projects[0], id: 'p1', selected: true, readOnly: true }])
   assert.deepEqual(stored(host, 'chosen'), ['p1'])
   assert.deepEqual(stored(host, 'readOnly'), ['p1'])
+  assert.equal(stored(host, 'profiles'), undefined, 'lo antiguo se borra')
+  assert.equal(stored(host, 'overrides'), undefined)
   await worker.deactivate()
 })
 

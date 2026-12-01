@@ -12,6 +12,8 @@ import {
   Heading,
   IconButton,
   Input,
+  List,
+  ListItem,
   plugin,
   Progress as ProgressBar,
   read,
@@ -26,7 +28,7 @@ import {
   update,
   type PanelContext
 } from 'orca'
-import { dayStatus, describeProgress, timeOf } from './describe'
+import { dayStatus, describeProgress, liveStep, stepRows, timeOf } from './describe'
 import type { PanelState, ProjectRow, Progress as RunProgress } from './protocol'
 import {
   buildTree,
@@ -243,30 +245,51 @@ function Picker({ current }: { current: PanelState }) {
 
 // ——— Hoy ———
 
-/** La tarjeta de un proyecto elegido: cómo está, lo que recibió Claude y si es de solo lectura. */
-function ProjectCard({ project, current }: { project: ProjectRow; current: PanelState }) {
+/** La tarjeta de un proyecto elegido: cómo está, sus pasos, lo que recibió Claude y si es de solo lectura. */
+function ProjectCard({ project, current, live }: { project: ProjectRow; current: PanelState; live: RunProgress | null }) {
   const run = current.lastRun
   const result = run?.results.find((item) => item.projectId === project.id)
   const wrapRecord = current.lastWrap && current.lastWrap.finishedAt > (run?.finishedAt ?? 0) ? current.lastWrap : null
   const wrap = wrapRecord?.projects.find((item) => item.projectId === project.id)
   const status = dayStatus({ result, ready: current.ready[project.id], wrap })
+  const now = liveStep(live, project.id)
+  // El borde se tiñe cuando hay algo que mirar: trabajando, listo o pide algo.
+  const border = now ? 'accent' : status.tone === 'neutral' || status.tone === 'warning' ? true : status.tone
+  const showSteps = result && !wrap && !now
   return (
-    <Box border radius="md" padding="sm" gap="xs" background="card">
+    <Box border={border} radius="md" padding="sm" gap="xs" background="card">
       <Row gap="xs" align="center">
         <Box grow>
           <Text weight="semibold" truncate>
             {project.name}
           </Text>
         </Box>
-        <Badge tone={status.tone}>{status.label}</Badge>
+        <Badge tone={now ? 'accent' : status.tone}>{now ? 'Working' : status.label}</Badge>
       </Row>
-      {status.summary ? (
+      {now ? (
+        <Text tone="accent" size="sm">
+          {now}
+        </Text>
+      ) : null}
+      {wrap && status.summary ? (
         <Text muted size="xs">
           {status.summary}
         </Text>
       ) : null}
-      {result?.prompt && run ? (
-        <Collapsible title="What Claude got" description={timeOf(result.brief?.sentAt ?? run.finishedAt, Date.now())}>
+      {showSteps ? (
+        <List label={`Steps for ${project.name}`}>
+          {stepRows(result).map((step) => (
+            <ListItem key={step.title} icon={step.icon} title={step.title} description={step.description} />
+          ))}
+        </List>
+      ) : null}
+      {result && !now && run ? (
+        <Text muted size="xs">
+          {`${run.trigger === 'startup' ? 'Started when Orca opened' : 'Started'} ${timeOf(run.startedAt, Date.now())}`}
+        </Text>
+      ) : null}
+      {result?.prompt ? (
+        <Collapsible title="What Claude got" description="The exact brief, as sent">
           <Text size="xs">{result.prompt}</Text>
         </Collapsible>
       ) : null}
@@ -279,7 +302,7 @@ function ProjectCard({ project, current }: { project: ProjectRow; current: Panel
   )
 }
 
-function Today({ current }: { current: PanelState }) {
+function Today({ current, live }: { current: PanelState; live: RunProgress | null }) {
   const selected = sortByRecency(current.projects.filter((project) => project.selected))
   const open = read(pickerOpen) ?? selected.length === 0
   return (
@@ -290,7 +313,7 @@ function Today({ current }: { current: PanelState }) {
           {open ? 'Done' : 'Choose projects'}
         </Button>
       </Row>
-      {open ? <Picker current={current} /> : selected.map((project) => <ProjectCard key={project.id} project={project} current={current} />)}
+      {open ? <Picker current={current} /> : selected.map((project) => <ProjectCard key={project.id} project={project} current={current} live={live} />)}
     </Stack>
   )
 }
@@ -340,18 +363,10 @@ function StartupQuestion() {
   )
 }
 
+/** La barra de avance: lo que hace cada proyecto se ve en su tarjeta. */
 function ProgressView({ value }: { value: RunProgress }) {
   const shown = describeProgress(value)
-  return (
-    <Stack gap="xs">
-      <ProgressBar label={shown.title} value={shown.percent} />
-      {shown.lines.map((line) => (
-        <Text key={line} muted size="xs">
-          {line}
-        </Text>
-      ))}
-    </Stack>
-  )
+  return <ProgressBar label={shown.title} value={shown.percent} />
 }
 
 // ——— Panel ———
@@ -415,7 +430,7 @@ export default function Panel() {
       </Stack>
       {live ? <ProgressView value={live} /> : null}
       <Separator />
-      {showSettings ? <Settings current={current} /> : <Today current={current} />}
+      {showSettings ? <Settings current={current} /> : <Today current={current} live={live} />}
     </Stack>
   )
 }

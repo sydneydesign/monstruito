@@ -221,3 +221,28 @@ export function dayStatus(input: { result?: ProjectResult; ready?: number; wrap?
   }
   return { label: result.readOnly ? 'Open, read-only' : 'Open', tone: 'success', summary: describeSteps(result) }
 }
+
+export type StepRow = { title: string; description: string; icon: 'check' | 'warning' | 'error' | 'stop' }
+
+/** Los pasos de un proyecto, uno por fila: git, dependencias y Claude, cada uno con su estado. */
+export function stepRows(result: ProjectResult): StepRow[] {
+  const git = result.git
+  const gitIcon: StepRow['icon'] =
+    git.kind === 'failed' ? 'error' : git.kind === 'cancelled' ? 'stop' : git.kind === 'no-upstream' || git.kind === 'dirty' ? 'warning' : 'check'
+  const capital = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+  const rows: StepRow[] = [{ title: 'Git', description: capital(describeGit(git)), icon: gitIcon }]
+  for (const step of result.deps) {
+    rows.push({ title: step.command, description: step.kind === 'ok' ? 'Done' : `Failed: ${step.message ?? 'no output'}`, icon: step.kind === 'ok' ? 'check' : 'error' })
+  }
+  const agent = result.agent
+  const agentIcon: StepRow['icon'] =
+    agent.kind === 'failed' || agent.kind === 'no-workspace' ? 'error' : agent.kind === 'cancelled' ? 'stop' : 'check'
+  rows.push({ title: 'Claude', description: capital(describeAgent(agent)), icon: agentIcon })
+  return rows
+}
+
+/** Lo que está haciendo ahora un proyecto, para su tarjeta mientras se empieza o se acaba el día. */
+export function liveStep(progress: Progress | null, projectId: string): string | null {
+  const item = progress?.active.find((entry) => entry.projectId === projectId)
+  return item ? `${STEP_TEXT[item.step].charAt(0).toUpperCase()}${STEP_TEXT[item.step].slice(1)}…` : null
+}

@@ -154,7 +154,8 @@ test('empieza el día, enseña el avance y deja detenerlo', async () => {
     }
   })
   assert.equal(view.find({ label: 'Starting the day: 1 of 4 projects' })?.props.value, 25)
-  assert.ok(view.find({ text: 'api: installing dependencies' }))
+  assert.ok(view.find({ text: 'Installing dependencies…' }), 'el paso en marcha sale en la tarjeta')
+  assert.ok(view.find({ text: 'Working' }))
   await view.press({ text: 'Stop' })
   assert.deepEqual(asked, ['run', 'stop'])
   assert.deepEqual(view.errors, [])
@@ -174,6 +175,13 @@ test('la tarjeta enseña lo que recibió Claude, si está listo, y el interrupto
   })
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Claude is getting it ready' }))
+  assert.deepEqual(
+    view.findAll({ type: 'ListItem' }).map((item) => [item.label, item.props.description, item.props.icon]),
+    [
+      ['Git', 'Pulled 3 new commits', 'check'],
+      ['Claude', 'Opened Claude with the brief', 'check']
+    ]
+  )
   assert.ok(view.find({ type: 'Collapsible', label: 'What Claude got' }))
   await view.toggle({ type: 'Collapsible', label: 'What Claude got' })
   assert.ok(view.find({ text: BRIEF }))

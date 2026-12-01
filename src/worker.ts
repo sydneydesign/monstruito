@@ -39,6 +39,18 @@ const STARTUP_ASKED = 'startupAsked'
 const LEGACY_PROFILES = 'profiles'
 const LEGACY_ACTIVE_PROFILE = 'activeProfile'
 const LEGACY_OVERRIDES = 'overrides'
+const LEGACY_KEYS = [
+  LEGACY_PROFILES,
+  LEGACY_ACTIVE_PROFILE,
+  LEGACY_OVERRIDES,
+  'selection',
+  'commands',
+  'history',
+  'lastRun',
+  'pending',
+  'importBackup',
+  'status'
+]
 /** Segundos que Orca tiene para cargar antes del arranque al abrirse. */
 const STARTUP_DELAY_MS = 4000
 /** Cuánto se espera a que los agentes acaben el brief, y cada cuánto se mira. */
@@ -570,8 +582,15 @@ export function createActivate(deps: WorkerDeps) {
       await orca.storage.set(STARTUP_ASKED, true)
     }
 
+    /** Lo que guardaban las versiones anteriores y ya no se usa: se borra después de migrarlo. */
+    async function dropLegacy(): Promise<void> {
+      await Promise.all([readSelection(), readReadOnly()])
+      for (const key of LEGACY_KEYS) await orca.storage.delete(key).catch(() => undefined)
+    }
+
     async function startup(): Promise<void> {
       await settleStartupQuestion()
+      await dropLegacy()
       if (isSameOrcaSession(await orca.storage.get(SESSION))) {
         log('The worker restarted while Orca was open: not repeating the startup run.')
         return
