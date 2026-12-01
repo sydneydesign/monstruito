@@ -1,8 +1,8 @@
-// Los textos que Monstruito le manda al agente: el brief para dejar un proyecto listo después de
-// la rutina (git, dependencias, preparación) y la petición de la nota de cierre del día. Van en
-// una sola línea: un salto de línea enviaría el prompt a medias.
+// El brief que Monstruito le da a Claude para dejar un proyecto listo después de la rutina (git y
+// dependencias). Va tal cual en la orden que abre Claude, `claude "<brief>"`, sin archivos de por
+// medio: por eso es una sola línea y no lleva nada que una terminal pueda interpretar.
 import type { GitOutcome, ProjectResult } from './protocol'
-import { NEXT_NOTE, PROPOSED_COMMANDS, READY_NOTE, type OpenRequest } from './notes'
+import type { OpenRequest } from './requests'
 
 export type BriefContext = {
   project: string
@@ -10,12 +10,8 @@ export type BriefContext = {
   git: GitOutcome
   /** Lo que falló en la rutina, ya explicado. */
   failures: string[]
-  /** La nota de cierre del día anterior. */
-  note: string | null
   /** Lo que sigue abierto en Requests para este proyecto. */
   requests: OpenRequest[]
-  /** El proyecto no tiene comandos en Monstruito: que el agente los proponga. */
-  proposeCommands: boolean
   /** El prompt de los ajustes, como instrucciones de más. */
   extra: string
 }
@@ -53,9 +49,6 @@ export function failuresOf(result: ProjectResult): string[] {
   for (const step of result.deps) {
     if (step.kind === 'failed') failures.push(`${step.command} (${clip(step.message ?? 'failed', 160)})`)
   }
-  for (const command of result.commands) {
-    if (command.result === 'failed') failures.push(`${command.name} (${clip(command.message ?? 'failed', 160)})`)
-  }
   return failures
 }
 
@@ -65,38 +58,40 @@ const STATUS_TEXT: Record<OpenRequest['status'], string> = {
   queue: 'queued'
 }
 
+/**
+ * Quita lo que PowerShell, cmd o bash interpretarían dentro de comillas dobles: comillas, `$`,
+ * acentos graves, `%`, `!`, `^` y barras invertidas. Y los saltos de línea, que mandarían la orden
+ * a medias.
+ */
+export function shellSafe(text: string): string {
+  return oneLine(
+    text
+      .replace(/["`]/g, "'")
+      .replace(/\\/g, '/')
+      .replace(/[$%!^]/g, '')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+  )
+}
+
 export function buildBrief(context: BriefContext): string {
   const where = context.branch ? `${context.project} on ${context.branch}` : context.project
   const failed =
     context.failures.length > 0 ? `These steps failed: ${context.failures.join('; ')}.` : 'Nothing failed.'
   const requests =
     context.requests.length > 0
-      ? ` Open requests for this project: ${context.requests.map((item) => `[${item.id}] ${item.title} (${STATUS_TEXT[item.status]})`).join('; ')}.`
-      : ''
-  const propose = context.proposeCommands
-    ? ` 6) This project has no commands set up in Monstruito: propose them in ${PROPOSED_COMMANDS} as a JSON list of {"name", "command", "kind"}, with kind "tab" for servers and watchers that keep running or "prepare" for setup steps. Don't run them.`
-    : ''
-  const extra = context.extra.trim() ? ` Also: ${oneLine(context.extra)}` : ''
-  const parts = (note: string) =>
-    [
-      `Monstruito just prepared ${where}: ${gitLine(context.git)}. ${failed}`,
-      'Get this project ready for me to pick up the next item, then stop and wait for me.',
-      "1) Upgrade the dependencies to the newest versions their declared ranges allow, design systems, fonts and UI libraries included, and run the project's checks or build if it has them; roll back any upgrade that breaks something.",
-      '2) Update the plugins the project uses (for example Claude Code, framework or design tool plugins) with their own update commands.',
-      "3) Clean up only what the tools regenerate, such as caches and build output, with the project's own scripts.",
-      '4) Fix what failed above, if you can.',
-      `5) Find the next item. ${note}${requests} Otherwise look at open branches, TODOs and recent commits.${propose}`,
-      'Never delete my files, commit, push, reset or stash without asking me first.',
-      `When you are done, write ${READY_NOTE}: what you updated, what you fixed, what is left, and a line "Next: <the next item>".${extra}`
-    ].join(' ')
-  const noNote = 'There is no note from last time.'
-  if (!context.note) return clip(oneLine(parts(noNote)), MAX)
-  // La nota es lo primero que se recorta si no cabe todo.
-  const room = MAX - oneLine(parts('')).length - 80
-  const note = room > 80 ? `My note from last time (${NEXT_NOTE}) says: "${clip(oneLine(context.note), room)}".` : noNote
-  return clip(oneLine(parts(note)), MAX)
+      ? `Start from the open requests for this project: ${context.requests.map((item) => `[${item.id}] ${item.title} (${STATUS_TEXT[item.status]})`).join('; ')}.`
+      : 'Look at open branches, TODOs and recent commits.'
+  const extra = context.extra.trim() ? ` Also: ${context.extra.trim()}` : ''
+  const text = [
+    `Monstruito just prepared ${where}: ${gitLine(context.git)}. ${failed}`,
+    'Get this project ready for me to pick up the next item, then stop and wait for me.',
+    "1) Upgrade the dependencies to the newest versions their declared ranges allow, design systems, fonts and UI libraries included, and run the project's checks or build if it has them; roll back any upgrade that breaks something.",
+    '2) Update the plugins the project uses (for example Claude Code, framework or design tool plugins) with their own update commands.',
+    "3) Clean up only what the tools regenerate, such as caches and build output, with the project's own scripts.",
+    '4) Fix what failed above, if you can.',
+    `5) Find the next item. ${requests}`,
+    'Never delete my files, commit, push, reset or stash without asking me first. Do not write reports or notes to files.',
+    `When you are done, tell me here in a few lines what you updated, what you fixed, what is left, and the next item.${extra}`
+  ].join(' ')
+  return clip(shellSafe(text), MAX)
 }
-
-export const WRAP_PROMPT = oneLine(`Monstruito is wrapping up the day. Write ${NEXT_NOTE} for tomorrow: where we stopped,
-  anything left half done, and a line "Next: <the next item>". Keep it short, and don't commit, push or
-  change anything else.`)

@@ -1,5 +1,5 @@
 // `orca plugin check` dibuja el panel una vez por escenario, con el worker sobre un Orca de
-// mentira. "Ejecutar al abrir Orca" va apagado para que el worker no lance git de verdad.
+// mentira. "Start my day when Orca opens" va apagado para que el worker no lance git de verdad.
 import { defineCheck } from 'orca/testing'
 
 const projects = {
@@ -38,6 +38,7 @@ const workspaces = {
 const results = {
   'project.list': projects,
   'workspace.list': workspaces,
+  'agents.list': { agents: [] },
   'statusBar.update': { ok: true }
 }
 
@@ -46,30 +47,15 @@ export default defineCheck({
     settings: { runOnStartup: false },
     results
   },
-  conEjecucion: {
-    settings: { runOnStartup: false, mode: 'summarize' },
+  conArranque: {
+    settings: { runOnStartup: false },
     results,
     storage: {
-      activeProfile: 'empresa',
-      profiles: [
-        { id: 'empresa', name: 'Work', selection: ['p1', 'p2'], settings: {}, days: [1, 2, 3, 4, 5], openAtEnd: '__recent' },
-        { id: 'casa', name: 'Home', selection: ['p3'], settings: { mode: 'wait' }, days: [0, 6], openAtEnd: '' }
-      ],
-      overrides: { p2: { mode: 'resume' } },
-      commands: {
-        p2: [
-          { id: 'c1', name: 'web', command: 'npm run dev', kind: 'tab', when: 'always', files: [], restart: true, openUrl: true, enabled: true },
-          { id: 'c2', name: '', command: 'php artisan migrate --force', kind: 'prepare', when: 'files', files: ['database/migrations/'], restart: false, openUrl: false, enabled: true }
-        ]
-      },
-      openedTerminals: [{ terminalId: 't1', title: 'Monstruito: web', project: 'web' }],
-      pending: {
-        checkedAt: Date.now() - 5 * 60 * 1000,
-        failed: 0,
-        projects: [{ projectId: 'p3', name: 'blog', upstream: 'origin/main', count: 4 }]
-      },
-      lastRun: {
-        trigger: 'startup',
+      startupAsked: true,
+      chosen: ['p1', 'p2', 'p3'],
+      readOnly: ['p3'],
+      run: {
+        trigger: 'manual',
         startedAt: Date.now() - 2 * 60 * 60 * 1000 - 90_000,
         finishedAt: Date.now() - 2 * 60 * 60 * 1000,
         missing: [],
@@ -78,24 +64,31 @@ export default defineCheck({
             projectId: 'p1',
             name: 'api',
             path: 'D:/Proyectos/Empresa/api',
+            readOnly: false,
             git: { kind: 'updated', upstream: 'origin/main', count: 2, commits: ['a1 Uno', 'b2 Dos'] },
-            agent: { kind: 'launched', agent: 'claude', withPrompt: true },
+            agent: { kind: 'launched', brief: true },
             deps: [{ command: 'npm install', kind: 'ok' }],
-            commands: [],
-            worktrees: [{ name: 'feature', branch: 'feature/login', behind: 3 }]
+            brief: { sentAt: Date.now() - 2 * 60 * 60 * 1000 },
+            prompt:
+              'Monstruito just prepared api on main: I pulled 2 new commits from origin/main. Nothing failed. Get this project ready for me to pick up the next item, then stop and wait for me.'
           },
           {
             projectId: 'p2',
             name: 'web',
             path: 'D:/Proyectos/Empresa/web',
+            readOnly: false,
             git: { kind: 'failed', step: 'merge', message: 'fatal: Not possible to fast-forward, aborting.' },
-            agent: { kind: 'already-open', agent: 'claude' },
-            deps: [],
-            commands: [
-              { name: 'php artisan migrate --force', kind: 'prepare', result: 'skipped', message: 'those files did not change' },
-              { name: 'web', kind: 'tab', result: 'restarted', url: 'http://localhost:5173/' }
-            ],
-            worktrees: []
+            agent: { kind: 'already-open' },
+            deps: []
+          },
+          {
+            projectId: 'p3',
+            name: 'blog',
+            path: 'D:/Proyectos/Astro/blog',
+            readOnly: true,
+            git: { kind: 'up-to-date', upstream: 'origin/develop' },
+            agent: { kind: 'launched', brief: false },
+            deps: []
           }
         ]
       }

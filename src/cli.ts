@@ -1,30 +1,10 @@
-// Lo que la API de plugins no da y la CLI de Orca sí: abrir un agente con modelo
-// (`orca agent launch --model … --effort …`), ver los puertos de un workspace (`orca ports`) y abrir
-// una dirección en el navegador de Orca (`orca tab create`).
+// Lo que pasa por la CLI de Orca: abrir Claude en una pestaña visible, escribirle y cerrarla. La
+// API de plugins abre los agentes sin pestaña a la vista, no les entrega el prompt y solo deja
+// escribir en los terminales del workspace en pantalla; la CLI no tiene esos límites.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-
-export type ModelLaunch = {
-  /** Carpeta del workspace donde abrirlo. */
-  path: string
-  agent: string
-  model: string
-  effort?: string
-  prompt?: string
-}
-
-export type ModelLauncher = (launch: ModelLaunch) => Promise<void>
-
-export function buildLaunchArgs(launch: ModelLaunch): string[] {
-  const args = ['agent', 'launch', '--agent', launch.agent, '--worktree', `path:${launch.path}`, '--model', launch.model]
-  if (launch.effort) args.push('--effort', launch.effort)
-  if (launch.prompt) args.push('--prompt', launch.prompt)
-  // En una pestaña de terminal, como `agent.launch`, para que se vea igual y se detecte igual.
-  args.push('--surface', 'terminal', '--json')
-  return args
-}
 
 /**
  * La CLI de Orca que viene con esta instalación. El worker corre con el propio ejecutable de
@@ -94,12 +74,6 @@ export function createOrcaCli(execPath = process.execPath): OrcaCli {
     })
 }
 
-export function createModelLauncher(cli: OrcaCli): ModelLauncher {
-  return async (launch) => {
-    await cli(buildLaunchArgs(launch))
-  }
-}
-
 /**
  * Terminales por la CLI de Orca. La API de plugins abre los agentes sin pestaña a la vista, no les
  * entrega el prompt y solo deja escribir en los terminales del workspace en pantalla; la CLI abre
@@ -135,58 +109,4 @@ export function createTerminalCli(cli: OrcaCli): TerminalCli {
       await cli(['terminal', 'close', '--terminal', terminalId, '--json'])
     }
   }
-}
-
-export type Port = { port: number; url?: string }
-
-/** Ver los puertos de un workspace y abrir una dirección en el navegador de Orca. */
-export type WebOpener = {
-  ports: (path: string) => Promise<Port[]>
-  open: (path: string, url: string) => Promise<void>
-}
-
-export function parsePorts(result: unknown): Port[] {
-  const ports = (result as { ports?: unknown } | null)?.ports
-  if (!Array.isArray(ports)) return []
-  return ports.flatMap((item): Port[] => {
-    const port = Number((item as { port?: unknown })?.port)
-    if (!Number.isInteger(port) || port <= 0) return []
-    const url = (item as { advertisedUrl?: unknown }).advertisedUrl
-    return [typeof url === 'string' && /^https?:\/\//.test(url) ? { port, url } : { port }]
-  })
-}
-
-export function createWebOpener(cli: OrcaCli): WebOpener {
-  return {
-    ports: async (path) => parsePorts(await cli(['ports', '--worktree', `path:${path}`, '--json'])),
-    // Sin --focus: la pestaña se abre por detrás, sin moverte de donde estás.
-    open: async (path, url) => {
-      await cli(['tab', 'create', '--url', url, '--worktree', `path:${path}`, '--json'])
-    }
-  }
-}
-
-/**
- * Espera a que aparezca un puerto que no estaba en `before` y abre su dirección (la que imprimió
- * el servidor, o http://localhost:puerto). Devuelve la dirección.
- */
-export async function waitForWeb(
-  web: WebOpener,
-  path: string,
-  before: Set<number>,
-  options: { signal?: AbortSignal; sleep: (ms: number) => Promise<void>; timeoutMs?: number; intervalMs?: number }
-): Promise<string> {
-  const timeoutMs = options.timeoutMs ?? 120_000
-  const intervalMs = options.intervalMs ?? 2000
-  for (let waited = 0; waited <= timeoutMs; waited += intervalMs) {
-    if (options.signal?.aborted) throw new Error('stopped')
-    const fresh = (await web.ports(path).catch(() => [])).find((item) => !before.has(item.port))
-    if (fresh) {
-      const url = fresh.url ?? `http://localhost:${fresh.port}`
-      await web.open(path, url)
-      return url
-    }
-    await options.sleep(intervalMs)
-  }
-  throw new Error(`It did not listen on any new port within ${Math.round(timeoutMs / 1000)} s.`)
 }
