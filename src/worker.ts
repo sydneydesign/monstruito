@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
-import { createModelLauncher, createOrcaCli, createWebOpener, type ModelLauncher, type WebOpener } from './cli'
+import { createModelLauncher, createOrcaCli, createTerminalCli, createWebOpener, type ModelLauncher, type TerminalCli, type WebOpener } from './cli'
 import { commandsFromLegacy, sanitizeCommandMap, sanitizeCommands } from './commands'
 import { readText as readTextFromDisk, runShell, type Exists, type ReadText, type ShellRunner } from './deps'
 import { WRAP_PROMPT } from './brief'
@@ -107,6 +107,8 @@ export type WorkerDeps = {
   exists: Exists
   /** Puertos y navegador de Orca, por su CLI, para «Abrir la web». */
   web: WebOpener
+  /** Pestañas visibles, escribir y cerrar, por la CLI de Orca. Sin él, por la API de plugins. */
+  terminals?: TerminalCli
   /** El proceso de Orca que lanzó este worker: no cambia mientras Orca siga abierto. */
   parentPid: number
   /** Cuándo arrancó el equipo, en milisegundos desde 1970. */
@@ -497,6 +499,7 @@ export function createActivate(deps: WorkerDeps) {
             exists: deps.exists,
             web: deps.web,
             terminalOpened: (terminal) => void rememberTerminal(terminal),
+            terminals: deps.terminals,
             ownAgentTerminals: async (project) =>
               (await readOpened())
                 .filter((item) => item.project === project.name && item.kind === 'agent')
@@ -708,10 +711,12 @@ export function createActivate(deps: WorkerDeps) {
         try {
           if (project.kind === 'git') await excludeNotes(deps.git, deps.notes, project.path).catch(() => false)
           const askedAt = deps.now()
-          const sent = await orca.host.call('terminal.sendText', { terminalId: idle.terminalId!, text: WRAP_PROMPT, enter: true })
-          result.note = sent.accepted ? 'timeout' : 'failed'
-          if (!sent.accepted) result.message = 'The agent did not take the request.'
-          for (let waited = 0; sent.accepted && waited < NOTE_WAIT_MS && !signal.aborted; waited += NOTE_POLL_MS) {
+          const accepted = deps.terminals
+            ? await deps.terminals.send(idle.terminalId!, WRAP_PROMPT)
+            : (await orca.host.call('terminal.sendText', { terminalId: idle.terminalId!, text: WRAP_PROMPT, enter: true })).accepted
+          result.note = accepted ? 'timeout' : 'failed'
+          if (!accepted) result.message = 'The agent did not take the request.'
+          for (let waited = 0; accepted && waited < NOTE_WAIT_MS && !signal.aborted; waited += NOTE_POLL_MS) {
             await deps.sleep(NOTE_POLL_MS)
             const at = await deps.notes.mtime(noteFile)
             if (at !== null && at >= askedAt) {
@@ -749,7 +754,8 @@ export function createActivate(deps: WorkerDeps) {
       result.left = agents.length - closable.length
       for (const agent of closable) {
         try {
-          await orca.host.call('terminal.close', { terminalId: agent.terminalId! })
+          if (deps.terminals) await deps.terminals.close(agent.terminalId!)
+          else await orca.host.call('terminal.close', { terminalId: agent.terminalId! })
           closedIds.add(agent.terminalId!)
           result.closed++
         } catch {
@@ -1182,6 +1188,7 @@ export default createActivate({
   launchWithModel: createModelLauncher(orcaCli),
   exists: existsSync,
   web: createWebOpener(orcaCli),
+  terminals: createTerminalCli(orcaCli),
   parentPid: process.ppid,
   bootTime: Date.now() - os.uptime() * 1000,
   now: () => Date.now(),

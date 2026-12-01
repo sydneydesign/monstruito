@@ -1,7 +1,7 @@
 // Ejecuta el `activate(orca)` del worker sobre un Orca de mentira, con git y shell de mentira.
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import type { JsonValue } from 'orca/worker'
-import type { ModelLaunch, Port } from './cli'
+import type { ModelLaunch, Port, TerminalCli } from './cli'
 import type { ShellRunner } from './deps'
 import type { GitResult, GitRunner } from './git'
 import { NEXT_NOTE, notePath, PROPOSED_COMMANDS, READY_NOTE, type NoteFiles } from './notes'
@@ -97,6 +97,9 @@ function fakeFiles() {
     mtime: async (file) => files.get(file)?.mtime ?? null,
     append: async (file, text) => {
       files.set(file, { text: (files.get(file)?.text ?? '') + text, mtime: 5000 })
+    },
+    write: async (file, text) => {
+      files.set(file, { text, mtime: 5000 })
     }
   }
   return {
@@ -1294,4 +1297,56 @@ test('la primera vez pregunta si arrancar al abrir Orca; quien ya lo usaba sigue
   assert.equal(history(existing.host).length, 1)
   assert.equal((await second.request('state.get')).askStartup, false)
   await second.deactivate()
+})
+
+/** Terminales por la CLI, de mentira: apunta lo que se abre, se escribe y se cierra. */
+function fakeTerminalCli() {
+  const opened: { path: string; title: string; command: string }[] = []
+  const sent: { terminalId: string; text: string }[] = []
+  const closed: string[] = []
+  const terminals: TerminalCli = {
+    open: async (path, title, command) => {
+      opened.push({ path, title, command })
+      return `term_${opened.length}`
+    },
+    send: async (terminalId, text) => {
+      sent.push({ terminalId, text })
+      return true
+    },
+    close: async (terminalId) => {
+      closed.push(terminalId)
+    }
+  }
+  return { terminals, opened, sent, closed }
+}
+
+test('con la CLI, el agente se abre en una pestaña visible y lee el brief de su archivo', async () => {
+  const cli = fakeTerminalCli()
+  const { host, files, mount } = setupWorker(fakeRepo().git, { settings: { mode: 'brief' } }, { terminals: cli.terminals })
+  const worker = await mount()
+  assert.deepEqual(host.callsOf('agent.launch'), [], 'no por la API de plugins')
+  assert.deepEqual(cli.opened, [
+    { path: WORKSPACE.path, title: 'Claude', command: 'claude "Read .monstruito/prompt.md and do what it says."' }
+  ])
+  const prompt = files.files.get(notePath(WORKSPACE.path, '.monstruito/prompt.md'))?.text ?? ''
+  assert.ok(prompt.includes('Get this project ready'))
+  const result = lastRun(host).results[0]
+  assert.deepEqual(result.agent, { kind: 'launched', agent: 'claude', withPrompt: true, brief: true })
+  await worker.deactivate()
+})
+
+test('con la CLI, al agente ya abierto y parado se le escribe por ella', async () => {
+  const cli = fakeTerminalCli()
+  const { host, mount } = setupWorker(
+    fakeRepo().git,
+    { settings: { mode: 'brief' }, agents: [CLAUDE_OPEN] },
+    { terminals: cli.terminals }
+  )
+  const worker = await mount()
+  assert.equal(cli.sent.length, 1)
+  assert.equal(cli.sent[0].terminalId, 't9')
+  assert.ok(cli.sent[0].text.includes('Get this project ready'))
+  assert.deepEqual(host.callsOf('terminal.sendText'), [])
+  assert.deepEqual(cli.opened, [])
+  await worker.deactivate()
 })

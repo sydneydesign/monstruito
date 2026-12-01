@@ -2,7 +2,7 @@
 // (ready.md), la nota de cierre para el día siguiente (next.md) y los comandos que propone
 // (commands.json). La carpeta se excluye solo en local (.git/info/exclude): git no la ve y nunca
 // se commitea. También lee, sin tocarla, la lista del plugin Requests (~/.requests/requests.json).
-import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { GitRunner } from './git'
@@ -11,6 +11,8 @@ import type { CommandSuggestion, ReadyNote } from './protocol'
 export const READY_NOTE = '.monstruito/ready.md'
 export const NEXT_NOTE = '.monstruito/next.md'
 export const PROPOSED_COMMANDS = '.monstruito/commands.json'
+/** El brief o el prompt del día: el agente lo lee al abrirse. */
+export const PROMPT_FILE = '.monstruito/prompt.md'
 
 /** Lo que se necesita del disco; las pruebas lo sustituyen. */
 export type NoteFiles = {
@@ -20,6 +22,8 @@ export type NoteFiles = {
   mtime: (file: string) => Promise<number | null>
   /** Añade al final, creando la carpeta y el archivo si hace falta. */
   append: (file: string, text: string) => Promise<void>
+  /** Escribe el archivo entero, creando la carpeta si hace falta. */
+  write: (file: string, text: string) => Promise<void>
 }
 
 export const diskFiles: NoteFiles = {
@@ -28,6 +32,10 @@ export const diskFiles: NoteFiles = {
   append: async (file, text) => {
     await mkdir(path.dirname(file), { recursive: true })
     await appendFile(file, text, 'utf8')
+  },
+  write: async (file, text) => {
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, text, 'utf8')
   }
 }
 

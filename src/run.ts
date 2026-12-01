@@ -3,7 +3,7 @@
 import type { HostMethods } from 'orca/host'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildBrief, failuresOf } from './brief'
-import { waitForWeb, type ModelLauncher, type WebOpener } from './cli'
+import { waitForWeb, type ModelLauncher, type TerminalCli, type WebOpener } from './cli'
 import { commandLabel, commandTitle, shouldRun } from './commands'
 import {
   installCommands,
@@ -15,7 +15,7 @@ import {
   type ShellRunner
 } from './deps'
 import { behindCount, syncProject, type GitRunner } from './git'
-import { excludeNotes, openRequests, readNextNote, type NoteFiles } from './notes'
+import { excludeNotes, notePath, openRequests, PROMPT_FILE, readNextNote, type NoteFiles } from './notes'
 import type {
   AgentOutcome,
   CommandDef,
@@ -64,6 +64,8 @@ export type RunDeps = {
   web?: WebOpener
   /** Cada pestaña de comando o agente que se abre, para poder cerrarlas luego. */
   terminalOpened?: (terminal: OpenedTerminal) => void
+  /** Pestañas visibles y escribir en ellas, por la CLI de Orca. Sin él, por la API de plugins. */
+  terminals?: TerminalCli
   /** Los terminales de agente que Monstruito abrió en un proyecto y siguen apuntados. */
   ownAgentTerminals?: (project: Project) => Promise<string[]>
   /** Para el brief: las notas de `.monstruito/` y la lista de Requests. */
@@ -206,8 +208,11 @@ async function startAgent(
     // Con brief, al que ya está abierto y sin trabajar se le escribe; al que trabaja no se le interrumpe.
     const idle = brief ? open.find((item) => item.terminalId && IDLE.has(item.state)) : undefined
     if (!idle?.terminalId || !brief) return { kind: 'already-open', agent }
-    const sent = await gate(() => host.call('terminal.sendText', { terminalId: idle.terminalId!, text: brief, enter: true }))
-    return sent.accepted ? { kind: 'briefed', agent } : { kind: 'already-open', agent }
+    const terminals = deps.terminals
+    const accepted = terminals
+      ? await gate(() => terminals.send(idle.terminalId!, brief))
+      : (await gate(() => host.call('terminal.sendText', { terminalId: idle.terminalId!, text: brief, enter: true }))).accepted
+    return accepted ? { kind: 'briefed', agent } : { kind: 'already-open', agent }
   }
 
   if (settings.mode === 'resume' && RESUMABLE.has(agent)) {
@@ -244,6 +249,21 @@ async function startAgent(
     )
     return { kind: 'launched', agent, withPrompt: prompt !== undefined, model, ...(brief ? { brief: true } : {}) }
   }
+  const terminals = deps.terminals
+  if (terminals && PROMPT_ARG_AGENTS.has(agent)) {
+    // Una pestaña visible con el agente, y el prompt como argumento al arrancar: nada que teclear.
+    let command = agent
+    if (prompt !== undefined) {
+      if (!deps.notes) throw new Error("Can't write the prompt file.")
+      if (project.kind === 'git') await excludeNotes(deps.git, deps.notes, workspace.path).catch(() => false)
+      await deps.notes.write(notePath(workspace.path, PROMPT_FILE), `${prompt}
+`)
+      command = `${agent} "${PROMPT_STARTER}"`
+    }
+    const terminalId = await gate(() => terminals.open(workspace.path, agentLabel(agent), command))
+    deps.terminalOpened?.({ terminalId, title: agentLabel(agent), project: project.name, kind: 'agent' })
+    return { kind: 'launched', agent, withPrompt: prompt !== undefined, ...(brief ? { brief: true } : {}) }
+  }
   // Sin `prompt`: Orca no lo entrega a un agente que se abre sin pestaña a la vista (se queda en
   // blanco). Se abre vacío, se espera a que esté listo y se le escribe, como a uno ya abierto.
   const { terminalId } = await gate(() => host.call('agent.launch', { workspaceId: workspace.id, agent }))
@@ -253,6 +273,11 @@ async function startAgent(
   if (!delivered) deps.log(`${project.name}: the agent opened but did not take the prompt`)
   return { kind: 'launched', agent, withPrompt: prompt !== undefined && delivered, ...(brief && delivered ? { brief: true } : {}) }
 }
+
+/** Agentes cuyo CLI toma el primer mensaje como argumento: `claude "…"`, `codex "…"`. */
+const PROMPT_ARG_AGENTS = new Set(['claude', 'codex'])
+/** Lo que se le dice al abrir: el prompt entero va en el archivo, sin comillas que escapar. */
+export const PROMPT_STARTER = `Read ${PROMPT_FILE} and do what it says.`
 
 /** Cuánto se espera a que un agente recién abierto esté listo para escribirle. */
 const READY_TIMEOUT = 120_000

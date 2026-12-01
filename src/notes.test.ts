@@ -19,6 +19,9 @@ function memoryFiles(initial: Record<string, { text: string; mtime?: number }> =
     mtime: async (file) => files.get(file)?.mtime ?? null,
     append: async (file, text) => {
       files.set(file, { text: (files.get(file)?.text ?? '') + text, mtime: 200 })
+    },
+    write: async (file, text) => {
+      files.set(file, { text, mtime: 200 })
     }
   }
   return { notes, files }

@@ -81,6 +81,43 @@ export function createModelLauncher(cli: OrcaCli): ModelLauncher {
   }
 }
 
+/**
+ * Terminales por la CLI de Orca. La API de plugins abre los agentes sin pestaña a la vista, no les
+ * entrega el prompt y solo deja escribir en los terminales del workspace en pantalla; la CLI abre
+ * una pestaña visible y escribe en cualquier terminal.
+ */
+export type TerminalCli = {
+  /** Abre una pestaña visible en el workspace de `path` que ejecuta `command`. Devuelve su terminal. */
+  open: (path: string, title: string, command: string) => Promise<string>
+  /** Escribe `text` y pulsa Enter. */
+  send: (terminalId: string, text: string) => Promise<boolean>
+  close: (terminalId: string) => Promise<void>
+}
+
+export function parseTerminalHandle(result: unknown): string {
+  const handle = (result as { terminal?: { handle?: unknown } } | null)?.terminal?.handle
+  if (typeof handle !== 'string' || !handle) throw new Error('Orca did not say which terminal it opened.')
+  return handle
+}
+
+export function createTerminalCli(cli: OrcaCli): TerminalCli {
+  return {
+    open: async (path, title, command) =>
+      parseTerminalHandle(
+        await cli(['terminal', 'create', '--worktree', `path:${path}`, '--title', title, '--command', command, '--json'])
+      ),
+    send: async (terminalId, text) => {
+      const result = (await cli(['terminal', 'send', '--terminal', terminalId, '--text', text, '--enter', '--json'])) as {
+        send?: { accepted?: boolean }
+      } | null
+      return result?.send?.accepted !== false
+    },
+    close: async (terminalId) => {
+      await cli(['terminal', 'close', '--terminal', terminalId, '--json'])
+    }
+  }
+}
+
 export type Port = { port: number; url?: string }
 
 /** Ver los puertos de un workspace y abrir una dirección en el navegador de Orca. */
