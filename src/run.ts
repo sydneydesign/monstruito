@@ -3,7 +3,7 @@
 // No escribe nada en los proyectos: el brief va en la orden que abre Claude.
 import type { HostMethods } from 'orca/host'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { buildBrief, failuresOf } from './brief'
+import { buildBrief, clipBrief, failuresOf, shellSafe } from './brief'
 import type { TerminalCli } from './cli'
 import { installCommands, missingInstallCommands, runInstalls, type Exists, type ReadText, type ShellRunner } from './deps'
 import { syncProject, type GitRunner } from './git'
@@ -187,6 +187,47 @@ async function prepareBrief(
   })
 }
 
+/** Abre Claude o le manda el brief, reintentando una vez si Orca lo rechaza al empezar. */
+async function openClaude(
+  deps: RunDeps,
+  workspace: Workspace,
+  project: Project,
+  brief: string | undefined
+): Promise<AgentOutcome> {
+  const attempt = () => startClaude(deps, workspace, project, brief)
+  try {
+    return await attempt().catch(async (error) => {
+      // Orca a veces rechaza la primera llamada ("not enabled with current consent") y la
+      // siguiente pasa: se reintenta una vez.
+      if (!/consent/i.test(errorMessage(error)) || deps.signal?.aborted) throw error
+      deps.log(`${project.name}: Orca refused to open Claude (${errorMessage(error)}); trying again`)
+      await deps.sleep(3000)
+      return attempt()
+    })
+  } catch (error) {
+    deps.log(`${project.name}: Claude did not start: ${errorMessage(error)}`)
+    return { kind: 'failed', message: errorMessage(error) }
+  }
+}
+
+/**
+ * Manda a Claude el brief revisado de un proyecto del último arranque. El texto puede venir
+ * cambiado desde el panel: se limpia otra vez para que la terminal no lo interprete.
+ */
+export async function sendBrief(deps: RunDeps, result: ProjectResult, text: string): Promise<ProjectResult> {
+  const projects = await listLocalProjects(deps.host)
+  const project = projects.find((item) => item.id === result.projectId)
+  const { workspaces } = await deps.host.call('workspace.list')
+  const main = project && mainWorkspace(workspaces, project)
+  if (!project || !main) return { ...result, agent: { kind: 'no-workspace' } }
+  const brief = clipBrief(shellSafe(text))
+  if (!brief) return result
+  const sentAt = deps.now()
+  const agent = await openClaude(deps, main, project, brief)
+  const sent = agent.kind === 'briefed' || agent.kind === 'launched'
+  return { ...result, agent, prompt: brief, ...(sent ? { brief: { sentAt } } : {}) }
+}
+
 async function runProject(
   deps: RunDeps,
   project: Project,
@@ -260,25 +301,14 @@ async function runProject(
   step('agent')
   if (!main) {
     result.agent = { kind: 'no-workspace' }
+  } else if (readOnly) {
+    result.agent = await openClaude(deps, main, project, undefined)
   } else {
+    // El brief no se manda todavía: se enseña en el panel y sale cuando se pulsa Send.
     try {
-      const brief = readOnly ? undefined : await prepareBrief(deps, project, main, result, input.extra)
-      const sentAt = deps.now()
-      const attempt = () => startClaude(deps, main, project, brief)
-      result.agent = await attempt().catch(async (error) => {
-        // Orca a veces rechaza la primera llamada de un arranque ("not enabled with current
-        // consent") y la siguiente pasa: se reintenta una vez.
-        if (!/consent/i.test(errorMessage(error)) || stopped()) throw error
-        deps.log(`${project.name}: Orca refused to open Claude (${errorMessage(error)}); trying again`)
-        await deps.sleep(3000)
-        return attempt()
-      })
-      if (brief && (result.agent.kind === 'briefed' || result.agent.kind === 'launched')) {
-        result.brief = { sentAt }
-        result.prompt = brief
-      }
+      result.prompt = await prepareBrief(deps, project, main, result, input.extra)
+      result.agent = { kind: 'review' }
     } catch (error) {
-      deps.log(`${project.name}: Claude did not start: ${errorMessage(error)}`)
       result.agent = { kind: 'failed', message: errorMessage(error) }
     }
   }

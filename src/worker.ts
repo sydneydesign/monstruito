@@ -24,6 +24,7 @@ import {
   openClaudes,
   previewBrief,
   runProjects,
+  sendBrief,
   type OpenedTerminal,
   type Project
 } from './run'
@@ -365,6 +366,44 @@ export function createActivate(deps: WorkerDeps) {
     const ownAgentTerminals = async (project: Project) =>
       (await readOpened()).filter((item) => item.project === project.name).map((item) => item.terminalId)
 
+    /** Lo que necesita un arranque o un envío del brief. */
+    const runDeps = () => ({
+      host: orca.host,
+      git: deps.git,
+      shell: deps.shell,
+      readText: deps.readText,
+      exists: deps.exists,
+      terminals: deps.terminals,
+      requestsFile: deps.requestsFile,
+      log,
+      sleep: deps.sleep,
+      now: deps.now,
+      ownAgentTerminals,
+      terminalOpened: (terminal: OpenedTerminal) => void rememberTerminal(terminal)
+    })
+
+    /** Manda a Claude los briefs revisados. Con todos mandados, empieza a esperar a que acaben. */
+    let sending = false
+    async function send(texts: Record<string, string>): Promise<void> {
+      if (sending || running || wrapping) throw new Error('Monstruito is busy: try again in a moment.')
+      sending = true
+      try {
+        const record = await readLastRun()
+        if (!record) throw new Error('There is nothing to send: press Start my day first.')
+        const results = []
+        for (const result of record.results) {
+          const text = texts[result.projectId]
+          results.push(result.agent.kind === 'review' && text !== undefined ? await sendBrief(runDeps(), result, text) : result)
+        }
+        const next: RunRecord = { ...record, results }
+        await orca.storage.set(LAST_RUN, asJson(next))
+        await setStatus(statusForRun(next, {}))
+        if (!results.some((result) => result.agent.kind === 'review')) watchReady(next)
+      } finally {
+        sending = false
+      }
+    }
+
     async function run(trigger: RunRecord['trigger']): Promise<RunRecord | null> {
       // Sin `await` antes de esto: quien llama ve `running` a true nada más volver.
       if (running || wrapping) return null
@@ -377,22 +416,7 @@ export function createActivate(deps: WorkerDeps) {
         const [settings, selection, readOnly] = await Promise.all([readSettings(), readSelection(), readReadOnly()])
         if (trigger === 'startup') await waitForProjects(selection)
         const { results, missing } = await runProjects(
-          {
-            host: orca.host,
-            git: deps.git,
-            shell: deps.shell,
-            readText: deps.readText,
-            exists: deps.exists,
-            terminals: deps.terminals,
-            requestsFile: deps.requestsFile,
-            log,
-            sleep: deps.sleep,
-            now: deps.now,
-            signal,
-            ownAgentTerminals,
-            terminalOpened: (terminal) => void rememberTerminal(terminal),
-            ...progressHooks
-          },
+          { ...runDeps(), signal, ...progressHooks },
           { selection, readOnly: new Set(readOnly), extra: settings.extra }
         )
         const record: RunRecord = {
@@ -405,8 +429,15 @@ export function createActivate(deps: WorkerDeps) {
         }
         await orca.storage.set(LAST_RUN, asJson(record))
         seenWorking.clear()
+        stopReadyWatch?.()
+        stopReadyWatch = null
         await setStatus(statusForRun(record, {}))
-        watchReady(record)
+        const toReview = results.filter((result) => result.agent.kind === 'review').length
+        if (toReview > 0) {
+          await notify('Monstruito: review the briefs', `${toReview === 1 ? '1 brief is' : `${toReview} briefs are`} ready. Read them in the panel, then send.`)
+        } else {
+          watchReady(record)
+        }
         return record
       } catch (error) {
         log(`Start my day failed: ${errorMessage(error)}`)
@@ -664,6 +695,11 @@ export function createActivate(deps: WorkerDeps) {
     orca.panels.handle('run.start', () => {
       void run('manual')
       return state()
+    })
+
+    orca.panels.handle('brief.send', async ({ texts }) => {
+      await send(texts)
+      return answer()
     })
 
     orca.panels.handle('wrap.start', () => {

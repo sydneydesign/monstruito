@@ -155,6 +155,16 @@ function setupWorker(
 
 const stored = <T>(host: { data(): { storage: Record<string, unknown> } }, key: string) => host.data().storage[key] as T
 
+type Requester = { request: (name: 'brief.send', input: { texts: Record<string, string> }) => Promise<unknown> }
+
+/** Manda los briefs que esperan revisión, tal cual o con el texto que se pase. */
+async function sendAll(worker: Requester, host: { data(): { storage: Record<string, unknown> } }, change?: string) {
+  const run = host.data().storage.run as RunRecord
+  const waiting = run.results.filter((result) => result.agent.kind === 'review')
+  const texts = Object.fromEntries(waiting.map((result) => [result.projectId, change ?? result.prompt ?? '']))
+  await worker.request('brief.send', { texts })
+}
+
 test('al abrir Orca trae git, instala lo que cambió y abre Claude con el brief en la orden', async () => {
   const repo = fakeRepo({ commits: ['bbb Fix the login'], changedFiles: ['package-lock.json'] })
   const { host, cli, shellCalls, mount } = setupWorker(repo.git, {
@@ -168,6 +178,11 @@ test('al abrir Orca trae git, instala lo que cambió y abre Claude con el brief 
   const worker = await mount()
   assert.ok(repo.calls.some((args) => args[0] === 'merge'))
   assert.deepEqual(shellCalls, ['npm install'])
+  assert.deepEqual(cli.opened, [], 'el brief espera a que lo revises')
+  assert.deepEqual(stored<RunRecord>(host, 'run').results[0].agent, { kind: 'review' })
+  const titles = host.callsOf('notifications.show').map((call) => (call as { title: string }).title)
+  assert.deepEqual(titles, ['Monstruito: review the briefs'])
+  await sendAll(worker, host)
   assert.equal(cli.opened.length, 1)
   const { command, title, path } = cli.opened[0]
   assert.equal(title, 'Claude')
@@ -199,20 +214,22 @@ test('un proyecto de solo lectura trae git y abre Claude sin brief ni instalacio
 test('a un Claude ya abierto y parado se le escribe el brief; al que trabaja no se le toca', async () => {
   const idle = setupWorker(fakeRepo().git, { agents: () => [CLAUDE_IDLE] })
   const first = await idle.mount()
+  await sendAll(first, idle.host, 'My own "brief" for $HOME')
   assert.equal(idle.cli.sent.length, 1)
   assert.equal(idle.cli.sent[0].terminalId, 't9')
-  assert.ok(idle.cli.sent[0].text.startsWith('Monstruito just prepared web'))
+  assert.equal(idle.cli.sent[0].text, "My own 'brief' for HOME", 'el texto cambiado, limpio para la terminal')
   assert.deepEqual(idle.cli.opened, [])
   assert.deepEqual(stored<RunRecord>(idle.host, 'run').results[0].agent, { kind: 'briefed' })
   await first.deactivate()
 
   const busy = setupWorker(fakeRepo().git, { agents: () => [{ ...CLAUDE_IDLE, state: 'working' }] })
   const second = await busy.mount()
+  await sendAll(second, busy.host)
   assert.deepEqual(busy.cli.sent, [])
   assert.deepEqual(busy.cli.opened, [])
   const result = stored<RunRecord>(busy.host, 'run').results[0]
   assert.deepEqual(result.agent, { kind: 'already-open' })
-  assert.equal(result.prompt, undefined)
+  assert.equal(result.brief, undefined, 'no se mandó')
   await second.deactivate()
 })
 
@@ -220,14 +237,16 @@ test('está listo cuando Claude vuelve a esperar después de trabajar, y avisa u
   let agents: Agent[] = []
   const { host, timer, mount } = setupWorker(fakeRepo().git, { agents: () => agents })
   const worker = await mount()
+  assert.equal(timer.active.size, 0, 'nada que esperar hasta mandar el brief')
+  await sendAll(worker, host)
   assert.equal(timer.active.size, 1, 'espera a que Claude acabe')
   agents = [{ ...CLAUDE_IDLE, terminalId: 'term_1', state: 'working', stateStartedAt: 5100 }]
   await timer.tick()
-  assert.equal(host.callsOf('notifications.show').length, 0)
+  assert.equal(host.callsOf('notifications.show').length, 1, 'solo el aviso de revisar')
   agents = [{ ...CLAUDE_IDLE, terminalId: 'term_1', state: 'waiting', stateStartedAt: 9000 }]
   await timer.tick()
   assert.equal(timer.active.size, 0)
-  assert.deepEqual(host.callsOf('notifications.show'), [{ title: 'Monstruito: ready', body: 'web: ready' }])
+  assert.deepEqual(host.callsOf('notifications.show').slice(-1), [{ title: 'Monstruito: ready', body: 'web: ready' }])
   await worker.deactivate()
 })
 

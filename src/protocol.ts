@@ -25,6 +25,8 @@ export type GitOutcome =
   | { kind: 'cancelled' }
 
 export type AgentOutcome =
+  /** El brief está listo y espera a que lo revises y lo mandes desde el panel. */
+  | { kind: 'review' }
   /** Se abrió Claude en una pestaña; `brief`: con el brief para dejar el proyecto listo. */
   | { kind: 'launched'; brief: boolean }
   /** Claude ya estaba abierto y sin trabajar: se le escribió el brief. */
@@ -53,7 +55,7 @@ export type ProjectResult = {
   deps: StepOutcome[]
   /** Se le mandó a Claude el brief: desde entonces se espera a que termine. */
   brief?: { sentAt: number }
-  /** El texto exacto que recibió Claude, para verlo en el panel. */
+  /** El brief: el que espera revisión, o el texto exacto que recibió Claude. */
   prompt?: string
 }
 
@@ -148,6 +150,8 @@ declare module 'orca' {
     'settings.set': { input: { runOnStartup?: boolean; extra?: string }; output: PanelState }
     /** Empieza el arranque y responde enseguida, sin esperar a que acabe. */
     'run.start': { output: PanelState }
+    /** Manda a Claude el brief revisado de uno o varios proyectos; `texts` trae el texto de cada uno. */
+    'brief.send': { input: { texts: Record<string, string> }; output: PanelState }
     /** Empieza el cierre del día y responde enseguida. */
     'wrap.start': { output: PanelState }
     /** Detiene el arranque o el cierre en marcha. */

@@ -43,6 +43,8 @@ const failure = atom<string | null>(null)
 /** Si se ve la lista para elegir proyectos; null hasta que la persona la abre o cierra. */
 const pickerOpen = atom<boolean | null>('pickerOpen', null, { persist: 'plugin' })
 const settingsOpen = atom(false)
+/** Los briefs que se están revisando, con lo que se haya cambiado, por proyecto. */
+const briefDrafts = atom<Record<string, string>>({})
 /** Las instrucciones de más mientras se escriben, antes de guardarlas. */
 const extraDraft = atom<string | null>(null)
 
@@ -88,6 +90,27 @@ async function choose(projectIds: string[], selected: boolean): Promise<void> {
 const setReadOnly = (projectId: string, readOnly: boolean) =>
   ask(() => plugin.request('readOnly.set', { projectId, readOnly }))
 const runNow = () => ask(() => plugin.request('run.start'))
+
+/** Los briefs por revisar del último arranque, con lo que se haya cambiado en el panel. */
+function reviewTexts(current: PanelState, only?: string): Record<string, string> {
+  const drafts = read(briefDrafts)
+  const texts: Record<string, string> = {}
+  for (const result of current.lastRun?.results ?? []) {
+    if (result.agent.kind !== 'review' || (only && result.projectId !== only)) continue
+    texts[result.projectId] = drafts[result.projectId] ?? result.prompt ?? ''
+  }
+  return texts
+}
+
+async function sendBriefs(texts: Record<string, string>): Promise<void> {
+  if (await ask(() => plugin.request('brief.send', { texts }))) {
+    update(briefDrafts, (drafts) => {
+      const next = { ...drafts }
+      for (const id of Object.keys(texts)) delete next[id]
+      return next
+    })
+  }
+}
 const wrapNow = () => ask(() => plugin.request('wrap.start'))
 const stopNow = () => ask(() => plugin.request('run.stop'))
 const answerStartup = (runOnStartup: boolean) => ask(() => plugin.request('startup.answer', { runOnStartup }))
@@ -209,7 +232,22 @@ function ProjectCard({ project, current, live }: { project: ProjectRow; current:
           {`${run.trigger === 'startup' ? 'Started when Orca opened' : 'Started'} ${timeOf(run.startedAt, Date.now())}`}
         </Text>
       ) : null}
-      {result?.prompt ? (
+      {result?.agent.kind === 'review' ? (
+        <Stack gap="xs">
+          <Textarea
+            label="Brief for Claude"
+            rows={8}
+            maxLength={4000}
+            value={read(briefDrafts)[project.id] ?? result.prompt ?? ''}
+            onChange={(value) => update(briefDrafts, (drafts) => ({ ...drafts, [project.id]: value }))}
+          />
+          <Row gap="xs">
+            <Button size="sm" icon="play" onPress={() => void sendBriefs(reviewTexts(current, project.id))}>
+              Send to Claude
+            </Button>
+          </Row>
+        </Stack>
+      ) : result?.prompt ? (
         <Collapsible title="What Claude got" description="The exact brief, as sent">
           <Text size="xs">{result.prompt}</Text>
         </Collapsible>
@@ -358,6 +396,18 @@ export default function Panel() {
         </Text>
       </Stack>
       {live ? <ProgressView value={live} /> : null}
+      {!busy && Object.keys(reviewTexts(current)).length > 0 ? (
+        <Callout tone="accent" title="Review the briefs">
+          <Stack gap="sm">
+            <Text size="sm">Git and the installs are done. Read each brief below, change it if you want, then send it.</Text>
+            <Row>
+              <Button size="sm" icon="play" onPress={() => void sendBriefs(reviewTexts(current))}>
+                {`Send all (${Object.keys(reviewTexts(current)).length})`}
+              </Button>
+            </Row>
+          </Stack>
+        </Callout>
+      ) : null}
       <Separator />
       {showSettings ? <Settings current={current} /> : <Today current={current} live={live} />}
     </Stack>

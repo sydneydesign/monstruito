@@ -95,5 +95,8 @@ export function buildBrief(context: BriefContext): string {
     'Never delete my files, commit, push, reset or stash without asking me first. Do not write reports or notes to files.',
     `When you are done, tell me here in a few lines what you updated, what you fixed, what is left, and the next item.${extra}`
   ].join(' ')
-  return clip(shellSafe(text), MAX)
+  return clipBrief(shellSafe(text))
 }
+
+/** El brief nunca pasa de 4000 caracteres: cabe de sobra en la orden de cualquier terminal. */
+export const clipBrief = (text: string) => clip(text, MAX)

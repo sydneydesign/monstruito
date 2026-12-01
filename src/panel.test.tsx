@@ -193,6 +193,31 @@ test('antes de empezar, la tarjeta enseña el brief que recibirá Claude', async
   await view.unmount()
 })
 
+test('después de git, el brief se revisa, se cambia y se manda', async () => {
+  const sent: Record<string, string>[] = []
+  const { brief: _sent, ...waiting } = runRecord().results[0]
+  const review = runRecord({ results: [{ ...waiting, agent: { kind: 'review' }, prompt: BRIEF }] })
+  const host = mockHost({
+    requests: {
+      'state.get': () => panelState({ lastRun: review }),
+      'brief.send': (input) => {
+        sent.push(input.texts)
+        return panelState({ lastRun: runRecord() })
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: 'Review the brief' }))
+  assert.equal(view.valueOf({ label: 'Brief for Claude' }), BRIEF)
+  await view.type({ label: 'Brief for Claude' }, ' Also: use pnpm.')
+  await view.press({ text: 'Send all (1)' })
+  assert.deepEqual(sent, [{ api: `${BRIEF} Also: use pnpm.` }])
+  assert.equal(view.find({ label: 'Brief for Claude' }), null, 'mandado, ya no se edita')
+  assert.ok(view.find({ type: 'Collapsible', label: 'What Claude got' }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('acabar el día enseña lo que queda sin guardar', async () => {
   const wrap: WrapRecord = {
     startedAt: 3,

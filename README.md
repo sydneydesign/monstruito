@@ -10,7 +10,8 @@ An [Orca](https://github.com/stablyai/orca) plugin that starts and ends your day
 
 1. **Git:** pulls the current branch. If the branch has diverged, it rebases. On a conflict, it aborts the rebase and leaves the branch as it was.
 2. **Dependencies:** installs them when a lockfile changed or when they are missing.
-3. **Claude:** opens Claude in a visible tab with a brief. The brief tells Claude to upgrade dependencies and plugins, clean up, fix what failed, and find the next item.
+3. **Review:** shows each project's brief in its card. You read it, change it if you want, and press **Send to Claude** or **Send all**.
+4. **Claude:** opens Claude in a visible tab with that brief. The brief tells Claude to upgrade dependencies and plugins, clean up, fix what failed, and find the next item.
 
 **End my day** shows the uncommitted and unpushed work in each project. Then it closes each Claude that is not working.
 
@@ -32,8 +33,8 @@ In the **Monstruito** panel:
 
 - **Choose projects:** tick the projects you work on. **Select all N** ticks a whole folder. **Done** goes back to the cards.
 - **Start my day** and **End my day:** see above. **Stop** stops what is running. Finished steps stay done. Steps that have not started do not start.
-- **A project's card:** shows its status (*Claude is getting it ready*, *Ready*, *Needs you*, *Day ended*). **What Claude got** shows the exact brief.
-- **Read-only:** a switch on each card. A read-only project gets its branch pulled and Claude opened, with no brief and no installs.
+- **A project's card:** shows its status (*Review the brief*, *Claude is getting it ready*, *Ready*, *Needs you*, *Day ended*) and each step. Before Start my day, **What Claude will get** shows the brief. After git, the brief is in an editable box until you send it. After that, **What Claude got** shows the exact text sent.
+- **Read-only:** a switch on each card. A read-only project gets its branch pulled and Claude opened, with no brief and no installs. It needs no review.
 - **Settings** (gear): **Start my day when Orca opens**, and **Extra instructions for every brief**.
 
 A project is *Ready* when Claude goes back to waiting after it worked on the brief. Claude reports what it did in its own tab. The status bar shows how many projects are ready. You get one notification when all of them are ready, or after 90 minutes.

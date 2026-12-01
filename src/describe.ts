@@ -47,6 +47,8 @@ export function describeGit(git: GitOutcome): string {
 
 export function describeAgent(agent: AgentOutcome): string {
   switch (agent.kind) {
+    case 'review':
+      return 'brief ready for you to review and send'
     case 'launched':
       return agent.brief ? 'opened Claude with the brief' : 'opened Claude'
     case 'briefed':
@@ -143,6 +145,10 @@ export function statusForRun(run: RunRecord, ready: Record<string, number>): Sta
   })
   const tooltip = lines.join('\n') || 'No projects were selected.'
   if (run.stopped) return { text: 'Monstruito: stopped', icon: 'warning', tone: 'warning', tooltip }
+  const toReview = run.results.filter((result) => result.agent.kind === 'review').length
+  if (toReview > 0) {
+    return { text: `Monstruito: ${plural(toReview, 'brief', 'briefs')} to review`, icon: 'warning', tone: 'accent', tooltip }
+  }
   if (done.length < briefed.length) {
     return { text: `Monstruito: ${done.length} of ${briefed.length} ready`, icon: 'refresh', tone: 'accent', tooltip }
   }
@@ -215,6 +221,7 @@ export function dayStatus(input: { result?: ProjectResult; ready?: number; wrap?
   }
   if (!result) return { label: 'Not started', tone: 'neutral' }
   if (isProblem(result)) return { label: 'Needs you', tone: 'danger', summary: describeSteps(result) }
+  if (result.agent.kind === 'review') return { label: 'Review the brief', tone: 'accent' }
   if (result.brief) {
     if (ready) return { label: 'Ready', tone: 'success', summary: "Claude finished the brief: its summary is in its tab." }
     return { label: 'Claude is getting it ready', tone: 'accent', summary: describeSteps(result) }
