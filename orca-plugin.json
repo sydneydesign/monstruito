@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "monstruito",
   "name": "Monstruito",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Starts and ends your day in the projects you choose: pulls git, installs dependencies and opens Claude with a brief to get each project ready. Writes nothing into your projects.",
   "icon": "assets/icon.png",
   "cover": {

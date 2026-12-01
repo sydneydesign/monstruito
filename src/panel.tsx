@@ -41,7 +41,7 @@ const progress = atom<RunProgress | null>(null)
 const query = atom('')
 const failure = atom<string | null>(null)
 /** Si se ve la lista para elegir proyectos; null hasta que la persona la abre o cierra. */
-const pickerOpen = atom<boolean | null>('pickerOpen', null, { persist: 'plugin' })
+const pickerOpen = atom<boolean | null>(null)
 const settingsOpen = atom(false)
 /** Los briefs que se están revisando, con lo que se haya cambiado, por proyecto. */
 const briefDrafts = atom<Record<string, string>>({})
@@ -89,7 +89,11 @@ async function choose(projectIds: string[], selected: boolean): Promise<void> {
 
 const setReadOnly = (projectId: string, readOnly: boolean) =>
   ask(() => plugin.request('readOnly.set', { projectId, readOnly }))
-const runNow = () => ask(() => plugin.request('run.start'))
+async function runNow(): Promise<void> {
+  // Las tarjetas son donde se ve lo que pasa y donde se revisa el brief.
+  set(pickerOpen, false)
+  await ask(() => plugin.request('run.start'))
+}
 
 /** Los briefs por revisar del último arranque, con lo que se haya cambiado en el panel. */
 function reviewTexts(current: PanelState, only?: string): Record<string, string> {
@@ -271,12 +275,14 @@ function ProjectCard({ project, current, live }: { project: ProjectRow; current:
 
 function Today({ current, live }: { current: PanelState; live: RunProgress | null }) {
   const selected = sortByRecency(current.projects.filter((project) => project.selected))
-  const open = read(pickerOpen) ?? selected.length === 0
+  const reviewing = Object.keys(reviewTexts(current)).length > 0
+  // Con briefs por revisar, las tarjetas se ven siempre: ahí está el brief.
+  const open = !reviewing && (read(pickerOpen) ?? selected.length === 0)
   return (
     <Stack gap="md">
       <Row justify="between" align="center">
         <Text weight="semibold">{selected.length > 0 ? `Your projects · ${selected.length}` : 'Your projects'}</Text>
-        <Button size="sm" variant="ghost" icon={open ? 'check' : 'edit'} onPress={() => set(pickerOpen, !open)}>
+        <Button size="sm" variant="ghost" icon={open ? 'check' : 'edit'} disabled={reviewing} onPress={() => set(pickerOpen, !open)}>
           {open ? 'Done' : 'Choose projects'}
         </Button>
       </Row>

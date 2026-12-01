@@ -206,8 +206,8 @@ test('después de git, el brief se revisa, se cambia y se manda', async () => {
       }
     }
   })
-  const view = await mount(panel, { host })
-  assert.ok(view.find({ text: 'Review the brief' }))
+  const view = await mount(panel, { host, persisted: { plugin: { pickerOpen: true } } })
+  assert.ok(view.find({ text: 'Review the brief' }), 'con briefs por revisar, las tarjetas se ven aunque la lista estuviera abierta')
   assert.equal(view.valueOf({ label: 'Brief for Claude' }), BRIEF)
   await view.type({ label: 'Brief for Claude' }, ' Also: use pnpm.')
   await view.press({ text: 'Send all (1)' })
